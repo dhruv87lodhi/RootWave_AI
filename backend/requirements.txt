@@ -17,6 +17,7 @@ pgvector>=0.2.0
 langgraph>=0.2.0
 langgraph-checkpoint>=1.0.0
 langgraph-checkpoint-postgres>=1.0.0
+langchain-groq>=0.3.0
 
 # Testing & Utilities
 httpx>=0.27.0

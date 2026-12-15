@@ -2,11 +2,11 @@
 import json
 import logging
 
-from workflow.state import InvestigationState
+from app.workflow.state import InvestigationState
 
 from .schemas import ConsolidatedRCAReport
 from .prompts import aggregator_prompt
-from .llm import structured_aggregator_llm
+from .llm import get_structured_aggregator_llm
 from .database import save_report
 
 
@@ -23,14 +23,23 @@ REQUIRED_FINDING_FIELDS = [
 ]
 
 
-def collect_findings(findings: list) -> list:
+def collect_findings(findings: list) -> tuple[list, int]:
 
     unique_findings = {}
+    failed_task_ids = set()
 
     for finding in findings:
 
         if not isinstance(finding, dict):
             raise ValueError("Finding must be a dictionary")
+
+        task_id = finding.get("task_id")
+        if not isinstance(task_id, str) or not task_id:
+            raise ValueError("Invalid task_id")
+
+        if finding.get("status") == "FAILED":
+            failed_task_ids.add(task_id)
+            continue
 
         missing_fields = [
             field
@@ -40,14 +49,9 @@ def collect_findings(findings: list) -> list:
 
         if missing_fields:
             raise ValueError(
-                f"Task {finding.get('task_id')} has missing "
+                f"Task {task_id} has missing "
                 f"fields: {missing_fields}"
             )
-
-        task_id = finding["task_id"]
-
-        if not isinstance(task_id, str) or not task_id:
-            raise ValueError("Invalid task_id")
 
         for field in (
             "supporting_evidence",
@@ -62,7 +66,7 @@ def collect_findings(findings: list) -> list:
         # Avoid processing duplicate worker results.
         unique_findings[task_id] = finding
 
-    return list(unique_findings.values())
+    return list(unique_findings.values()), len(failed_task_ids)
 
 
 def findings_aggregator(
@@ -85,9 +89,12 @@ def findings_aggregator(
                 "No Hypothesis Agent findings received"
             )
 
-        # 2. Validate and deduplicate findings.
+        # 2. Validate and deduplicate findings (separating failed tasks).
 
-        findings = collect_findings(findings)
+        findings, failed_count = collect_findings(findings)
+
+        if not findings:
+            raise ValueError("No completed Hypothesis Agent findings available to aggregate")
 
         incident_id = state.get("incident_id")
 
@@ -103,7 +110,7 @@ def findings_aggregator(
 
         # 4. Invoke the dedicated Aggregator LLM.
 
-        chain = aggregator_prompt | structured_aggregator_llm
+        chain = aggregator_prompt | get_structured_aggregator_llm()
 
         report = chain.invoke({
 
@@ -114,7 +121,7 @@ def findings_aggregator(
                 default=str
             ),
 
-            "total_tasks": len(findings),
+            "total_tasks": len(findings) + failed_count,
 
             "hypothesis_findings": json.dumps(
                 findings,
@@ -131,7 +138,9 @@ def findings_aggregator(
         # Preserve authoritative metadata from the graph.
 
         report_data["incident_id"] = incident_id
-        report_data["total_tasks"] = len(findings)
+        report_data["completed_tasks"] = len(findings)
+        report_data["failed_tasks"] = failed_count
+        report_data["total_tasks"] = len(findings) + failed_count
 
         # 6. Store the consolidated report in PostgreSQL.
 

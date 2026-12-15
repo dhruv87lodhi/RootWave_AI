@@ -24,3 +24,4 @@ class InvestigationState(TypedDict, total=False):
     hypothesis_findings: Annotated[List[Dict[str, Any]], add]
     current_batch: int
     remaining_token_budget: int
+    aggregation_status: str

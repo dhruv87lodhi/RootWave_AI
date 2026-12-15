@@ -1,8 +1,9 @@
 import os
 
 import psycopg
-
 from psycopg.types.json import Jsonb
+
+from app.core.config import settings
 
 
 CREATE_REPORT_TABLE = """
@@ -37,7 +38,7 @@ def save_report(
     report: dict
 ) -> None:
 
-    database_url = os.getenv("DATABASE_URL")
+    database_url = os.getenv("DATABASE_URL") or settings.DATABASE_URL
 
     if not database_url:
         raise ValueError("DATABASE_URL is not configured")
