@@ -1,6 +1,14 @@
+
 import { useEffect, useState, useCallback } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { RefreshCw } from "lucide-react";
+import {
+  Activity,
+  LayoutDashboard,
+  AlertTriangle,
+  RefreshCw,
+  Waves,
+} from "lucide-react";
+
 import { checkHealth } from "../api/client";
 
 function BackendStatusIndicator() {
@@ -10,15 +18,17 @@ function BackendStatusIndicator() {
   });
 
   const verify = useCallback(async () => {
-    setState((prev) => ({ ...prev, status: "loading", error: null }));
+    setState({ status: "loading", error: null });
+
     try {
       const data = await checkHealth();
+
       if (data && data.status === "ok") {
         setState({ status: "connected", error: null });
       } else {
         setState({
           status: "disconnected",
-          error: `Unexpected health response: ${JSON.stringify(data)}`,
+          error: "Unexpected health response",
         });
       }
     } catch (err) {
@@ -33,75 +43,145 @@ function BackendStatusIndicator() {
     verify();
   }, [verify]);
 
-  const isConnected = state.status === "connected";
-  const isLoading = state.status === "loading";
-
-  const dotClass = isConnected
-    ? "bg-success"
-    : isLoading
-      ? "bg-muted"
-      : "bg-danger";
-
-  const label = isConnected
-    ? "Backend connected"
-    : isLoading
-      ? "Checking backend"
-      : "Backend disconnected";
+  const connected = state.status === "connected";
+  const loading = state.status === "loading";
 
   return (
     <button
       type="button"
       onClick={verify}
-      title={
-        state.error
-          ? `Error: ${state.error} (click to recheck)`
-          : "Click to recheck /health"
-      }
-      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] border border-border bg-bg text-[12px] text-muted hover:text-ink hover:border-border-strong cursor-pointer"
+      title={state.error || "Click to check backend connection"}
+      className="flex w-full items-center gap-2.5 border border-border px-3 py-2.5 text-left transition-colors hover:bg-surface-muted"
     >
-      <span className={`w-2 h-2 rounded-full ${dotClass}`} />
-      <span>{label}</span>
-      {!isConnected && !isLoading && (
-        <RefreshCw size={16} className="text-muted ml-0.5" />
+      <span
+        className={`h-2 w-2 shrink-0 rounded-full ${
+          connected
+            ? "bg-success"
+            : loading
+              ? "bg-muted"
+              : "bg-danger"
+        }`}
+      />
+
+      <span className="min-w-0 flex-1">
+        <span className="block text-xs font-medium text-ink">
+          {connected
+            ? "Backend connected"
+            : loading
+              ? "Checking backend..."
+              : "Backend disconnected"}
+        </span>
+        <span className="mt-0.5 block text-[11px] text-muted">
+          {connected ? "API operational" : "Click to recheck"}
+        </span>
+      </span>
+
+      {!connected && !loading && (
+        <RefreshCw size={13} className="text-muted" />
       )}
     </button>
   );
 }
 
 export default function Layout() {
-  const navLinkClass = ({ isActive }) =>
-    `inline-flex items-center h-12 px-1 text-[13px] font-medium border-b-2 ${
-      isActive
-        ? "border-accent text-ink"
-        : "border-transparent text-muted hover:text-ink"
-    }`;
+  const navItems = [
+    {
+      label: "Dashboard",
+      path: "/",
+      icon: LayoutDashboard,
+      end: true,
+    },
+    {
+      label: "Incidents",
+      path: "/incidents",
+      icon: AlertTriangle,
+    },
+  ];
 
   return (
-    <div className="min-h-screen bg-bg text-text flex flex-col">
-      <header className="bg-surface border-b border-border">
-        <div className="max-w-6xl mx-auto px-6 h-12 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
-            <NavLink
-              to="/"
-              className="rw-serif text-[17px] font-semibold text-ink tracking-tight"
-            >
-              RootWave
-            </NavLink>
+    <div className="flex min-h-screen bg-bg text-text">
+      <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-surface">
+        {/* Brand */}
+        <div className="flex h-16 items-center gap-3 border-b border-border px-5">
+          <Waves size={21} strokeWidth={1.8} className="text-accent" />
 
-            <nav className="flex items-center gap-5" aria-label="Primary">
-              <NavLink to="/incidents" className={navLinkClass}>
-                Incidents
-              </NavLink>
-            </nav>
+          <div>
+            <h1 className="text-[17px] font-semibold tracking-tight text-ink">
+              RootWave
+            </h1>
+            <p className="text-[9px] font-medium uppercase tracking-[0.13em] text-muted">
+              Operations Platform
+            </p>
+          </div>
+        </div>
+
+        {/* Navigation */}
+        <div className="px-3 pt-7">
+          <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+            Workspace
+          </p>
+
+          <nav className="space-y-1" aria-label="Main navigation">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    `relative flex items-center gap-3 border-l-2 px-3 py-2.5 text-[13px] transition-colors ${
+                      isActive
+                        ? "border-accent bg-surface-muted font-semibold text-ink"
+                        : "border-transparent text-muted hover:bg-surface-muted hover:text-ink"
+                    }`
+                  }
+                >
+                  <Icon size={16} strokeWidth={1.8} />
+                  {item.label}
+                </NavLink>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* System status */}
+        <div className="mt-auto border-t border-border p-4">
+          <div className="mb-3 flex items-center gap-2 px-1">
+            <Activity size={14} className="text-muted" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              System status
+            </span>
           </div>
 
           <BackendStatusIndicator />
-        </div>
-      </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-6">
-        <Outlet />
-      </main>
+          <p className="mt-4 px-1 text-[10px] text-muted">
+            RootWave AI
+          </p>
+        </div>
+      </aside>
+
+      {/* Main content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-16 items-center justify-between border-b border-border bg-surface px-7">
+          <p className="text-xs text-muted">
+            Enterprise Operations <span className="mx-1.5">/</span> SRE
+          </p>
+
+          <div className="flex items-center gap-2 text-[11px] font-medium text-muted">
+            <span className="h-1.5 w-1.5 rounded-full bg-success" />
+            Operations Console
+          </div>
+        </header>
+
+        <main className="w-full flex-1 px-7 py-7">
+          <div className="mx-auto max-w-[1400px]">
+            <Outlet />
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

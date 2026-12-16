@@ -1,32 +1,49 @@
+
 :root {
-  --rw-bg: #f7f5f0;
+  /* Page and surface colours */
+  --rw-bg: #f7f7f5;
   --rw-surface: #ffffff;
-  --rw-surface-muted: #f1efe9;
-  --rw-border: #e2dfd7;
-  --rw-border-strong: #cdc9be;
-  --rw-text: #18181b;
-  --rw-ink: #111113;
-  --rw-muted: #66635b;
-  --rw-accent: #2d3e5e;
-  --rw-accent-hover: #22304a;
+  --rw-surface-muted: #f3f4f2;
+
+  /* Borders */
+  --rw-border: #e6e7e4;
+  --rw-border-strong: #d2d5d0;
+
+  /* Typography */
+  --rw-text: #353a40;
+  --rw-ink: #20262d;
+  --rw-muted: #777e85;
+
+  /* Primary action */
+  --rw-accent: #263e5b;
+  --rw-accent-hover: #1d3048;
   --rw-accent-contrast: #ffffff;
-  --rw-success: #1f6e43;
-  --rw-success-bg: #eef6f1;
-  --rw-success-border: #c5e1cf;
-  --rw-warning: #9a5b13;
-  --rw-warning-bg: #faf3e8;
-  --rw-warning-border: #ebd4b0;
-  --rw-danger: #a62b2b;
-  --rw-danger-bg: #fbefef;
-  --rw-danger-border: #ecc8c8;
-  --rw-neutral: #52504a;
-  --rw-neutral-bg: #efede7;
-  --rw-scrim: rgba(17, 17, 19, 0.24);
+
+  /* Success */
+  --rw-success: #26734d;
+  --rw-success-bg: #edf5ef;
+  --rw-success-border: #d0e3d5;
+
+  /* Warning */
+  --rw-warning: #94651e;
+  --rw-warning-bg: #faf4e9;
+  --rw-warning-border: #eadbbd;
+
+  /* Danger */
+  --rw-danger: #ad3939;
+  --rw-danger-bg: #faeeee;
+  --rw-danger-border: #e9cccc;
+
+  /* Neutral status */
+  --rw-neutral: #626a73;
+  --rw-neutral-bg: #f0f1ef;
+
+  /* Typography families */
   --rw-font-serif: Georgia, "Times New Roman", Times, serif;
-  --rw-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
-    Arial, sans-serif;
-  --rw-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-    monospace;
+  --rw-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, Helvetica, Arial, sans-serif;
+  --rw-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
 }
 
 .rw-serif {
@@ -39,14 +56,32 @@
 
 html,
 body {
+  min-height: 100%;
   background-color: var(--rw-bg);
   color: var(--rw-text);
   font-family: var(--rw-font-sans);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 * {
   box-shadow: none !important;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: #dce5ef;
+  color: #20262d;
 }

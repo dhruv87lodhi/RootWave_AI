@@ -1,29 +1,83 @@
+
 @import "tailwindcss";
 
 @theme {
   --color-bg: var(--rw-bg);
   --color-surface: var(--rw-surface);
   --color-surface-muted: var(--rw-surface-muted);
+
   --color-border: var(--rw-border);
   --color-border-strong: var(--rw-border-strong);
+
   --color-text: var(--rw-text);
   --color-ink: var(--rw-ink);
   --color-muted: var(--rw-muted);
+
   --color-accent: var(--rw-accent);
   --color-accent-hover: var(--rw-accent-hover);
   --color-accent-contrast: var(--rw-accent-contrast);
+
   --color-success: var(--rw-success);
   --color-success-bg: var(--rw-success-bg);
   --color-success-border: var(--rw-success-border);
+
   --color-warning: var(--rw-warning);
   --color-warning-bg: var(--rw-warning-bg);
   --color-warning-border: var(--rw-warning-border);
+
   --color-danger: var(--rw-danger);
   --color-danger-bg: var(--rw-danger-bg);
   --color-danger-border: var(--rw-danger-border);
+
   --color-neutral: var(--rw-neutral);
   --color-neutral-bg: var(--rw-neutral-bg);
+
   --font-serif: var(--rw-font-serif);
   --font-sans: var(--rw-font-sans);
   --font-mono: var(--rw-font-mono);
+}
+
+/* Application defaults */
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--rw-bg);
+  color: var(--rw-text);
+  font-family: var(--rw-font-sans);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::selection {
+  background: #dce5ef;
+  color: #20262d;
+}
+
+:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 2px;
 }
