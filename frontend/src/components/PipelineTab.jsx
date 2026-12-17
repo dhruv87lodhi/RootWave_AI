@@ -1,6 +1,13 @@
 
 import { useState } from "react";
-import { CheckCircle2, Circle, Loader2, Play, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Circle,
+  Loader2,
+  Play,
+  XCircle,
+} from "lucide-react";
 import { runInvestigation } from "../api/client";
 import { ErrorBanner } from "./StateFeedback";
 import { WorkflowStatusBadge } from "./StatusBadge";
@@ -298,10 +305,13 @@ export default function PipelineTab({
               badge = <WorkflowStatusBadge status="Running" />;
             } else if (perNode?.status) {
               const s = perNode.status;
-              const upper = s.toUpperCase();
-              if (upper === "FAILED" || upper === "BLOCKED") {
-                icon = <XCircle size={16} className="text-danger" />;
-              } else if (
+         const upper = s.toUpperCase();
+
+    if (upper === "PARTIAL") {
+  icon = <AlertTriangle size={16} className="text-warning" />;
+} else if (upper === "FAILED" || upper === "BLOCKED") {
+  icon = <XCircle size={16} className="text-danger" />;
+} else if (
                 upper === "READY" ||
                 upper === "PARTIALLY_READY" ||
                 upper === "DONE" ||
