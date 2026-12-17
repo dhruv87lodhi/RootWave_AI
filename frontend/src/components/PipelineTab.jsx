@@ -277,10 +277,7 @@ export default function PipelineTab({
             } else if (isFailed) {
               icon = <XCircle size={16} className="text-danger" />;
               badge = <WorkflowStatusBadge status="Failed" />;
-            } else if (isDone) {
-              icon = <CheckCircle2 size={16} className="text-success" />;
-              badge = <WorkflowStatusBadge status="Done" />;
-            }
+            } 
 
             return (
               <div
