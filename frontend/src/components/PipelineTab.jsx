@@ -67,6 +67,44 @@ function getNodeReport(nodeId, resultObj) {
           detail: entry.message || entry.summary || null,
         };
   }
+    if (
+    nodeId === "hypothesis_agent_execution" &&
+    Array.isArray(resultObj.hypothesis_findings)
+  ) {
+    const findings = resultObj.hypothesis_findings;
+    const completed = findings.filter(
+      (item) => item.status?.toUpperCase() === "COMPLETED"
+    ).length;
+    const failed = findings.filter(
+      (item) => item.status?.toUpperCase() === "FAILED"
+    ).length;
+
+    return {
+      status:
+        failed > 0
+          ? completed > 0
+            ? "PARTIAL"
+            : "FAILED"
+          : completed > 0
+            ? "COMPLETED"
+            : "Not run",
+      detail: `${completed} completed, ${failed} failed`,
+    };
+  }
+
+  if (nodeId === "findings_aggregator" && resultObj.aggregation_status) {
+    return {
+      status: resultObj.aggregation_status.toUpperCase(),
+      detail: "Investigation findings aggregation",
+    };
+  }
+
+  if (nodeId === "orchestrate_tasks" && resultObj.orchestration_status) {
+    return {
+      status: resultObj.orchestration_status,
+      detail: resultObj.orchestration_error || null,
+    };
+  }
 
   if (nodeId === "generate_context_summary" && resultObj.context_summary) {
     const cs = resultObj.context_summary;
