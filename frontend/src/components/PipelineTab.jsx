@@ -273,7 +273,7 @@ export default function PipelineTab({
           <div className="flex items-center gap-2">
             <CheckCircle2 size={16} />
             <span>
-              Investigation completed with status{" "}
+              Investigation readiness:{" "}
               <span className="font-mono font-medium">{runSuccess.status}</span>
             </span>
           </div>
