@@ -37,11 +37,19 @@ const GRAPH_NODES = [
     label: "Orchestrate Tasks",
     description: "Divide the investigation into smaller tasks.",
   },
+  {
+  id: "hypothesis_agent_execution",
+  label: "Hypothesis Generation",
+  description: "Generate possible explanations for the incident.",
+},
+{
+  id: "findings_aggregator",
+  label: "Result Aggregation",
+  description: "Collect and consolidate investigation findings.",
+},
 ];
 
 const PLANNED_STAGES = [
-  "Hypothesis Generation",
-  "Result Aggregation",
   "Validation and Contradiction Checks",
 ];
 
