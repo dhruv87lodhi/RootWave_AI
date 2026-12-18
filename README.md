@@ -98,7 +98,7 @@ pytest
 
 ---
 
-## Core API Endpoints (Sprint 1)
+## Core API Endpoints
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
