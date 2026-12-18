@@ -61,7 +61,15 @@ def setup_checkpointer() -> None:
 
         # A long-lived synchronous psycopg3 connection for the checkpointer.
         # autocommit=True is required by PostgresSaver.
-        _checkpointer_conn = psycopg.connect(dsn, autocommit=True, connect_timeout=5)
+        _checkpointer_conn = psycopg.connect(
+            dsn,
+            autocommit=True,
+            connect_timeout=5,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=5,
+        )
         _checkpointer = PostgresSaver(_checkpointer_conn)
         _checkpointer.setup()   # idempotent – creates tables if they don't exist
         logger.info("LangGraph PostgresSaver checkpointer initialized successfully.")
@@ -90,4 +98,6 @@ def teardown_checkpointer() -> None:
 def get_checkpointer() -> Optional[object]:
     """Return the initialized ``PostgresSaver`` instance, or ``None`` if it
     was not successfully set up (e.g. DB unreachable during startup)."""
+    if _checkpointer is not None and getattr(_checkpointer_conn, "closed", False) is True:
+        setup_checkpointer()
     return _checkpointer

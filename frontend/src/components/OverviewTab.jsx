@@ -105,6 +105,18 @@ export default function OverviewTab({
               <span>Workflow Status:</span>
               <WorkflowStatusBadge status={stateData.status} />
             </div>
+            {stateData.orchestration_status && (
+              <div className="inline-flex items-center gap-2">
+                <span>Orchestration:</span>
+                <WorkflowStatusBadge status={stateData.orchestration_status} />
+              </div>
+            )}
+            {stateData.aggregation_status && (
+              <div className="inline-flex items-center gap-2">
+                <span>Aggregation:</span>
+                <WorkflowStatusBadge status={stateData.aggregation_status} />
+              </div>
+            )}
             <div className="inline-flex items-center gap-1.5">
               <span>Thread ID:</span>
               <IdPill id={stateData.thread_id} short={false} />
@@ -138,6 +150,12 @@ export default function OverviewTab({
           <p className="text-[13px] text-muted">No investigation state is available yet.</p>
         )}
 
+        {Array.isArray(stateData?.api_limit_warnings) &&
+          stateData.api_limit_warnings.length > 0 && (
+            <ErrorBanner
+              error={`API Limit Reached: ${stateData.api_limit_warnings.join(" | ")}`}
+            />
+          )}
         {stateData?.errors && stateData.errors.length > 0 && (
           <ErrorBanner error={stateData.errors.join("; ")} />
         )}

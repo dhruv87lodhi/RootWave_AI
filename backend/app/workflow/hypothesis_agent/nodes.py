@@ -17,7 +17,12 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 from app.db.database import SessionLocal
-from app.services.groq_client import GroqClientError, call_groq_json
+from app.services.groq_client import (
+    GroqClientError,
+    call_groq_json,
+    clean_api_key,
+    reload_env_if_changed,
+)
 from app.services.rag_retriever import search_chunks
 
 from .prompts import build_hypothesis_prompt
@@ -25,7 +30,37 @@ from .state import HypothesisAgentState
 
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 ENV_FILE = BACKEND_DIR / ".env"
-load_dotenv(dotenv_path=ENV_FILE, override=False)
+load_dotenv(dotenv_path=ENV_FILE, override=True)
+
+
+def _resolve_hypothesis_api_keys(task_id: str) -> List[str]:
+    """Build an ordered list of Groq API keys rotated by task index.
+
+    Supports GROQ_API_KEY1, GROQ_API_KEY2, GROQ_API_KEY3 (plus optional
+    HYPOTHESIS_GROQ_API_KEY) so up to 3 parallel Hypothesis Agents each use
+    an independent key, with GROQ_API_KEY as fallback.
+    """
+    reload_env_if_changed()
+    dedicated = [
+        clean_api_key(os.getenv(name, ""))
+        for name in ("GROQ_API_KEY1", "GROQ_API_KEY2", "GROQ_API_KEY3", "HYPOTHESIS_GROQ_API_KEY")
+    ]
+    pool = []
+    for key in dedicated:
+        if key and key not in pool:
+            pool.append(key)
+
+    if pool:
+        match = re.search(r"(\d+)$", task_id or "")
+        start_idx = (int(match.group(1)) - 1) % len(pool) if match else 0
+        rotated = pool[start_idx:] + pool[:start_idx]
+    else:
+        rotated = []
+
+    primary = clean_api_key(os.getenv("GROQ_API_KEY", ""))
+    if primary and primary not in rotated:
+        rotated.append(primary)
+    return rotated
 
 _ISO_TS_PATTERN = re.compile(
     r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?"
@@ -336,6 +371,75 @@ def context_receiver(state: HypothesisAgentState) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _edit_distance_is_one(a: str, b: str) -> bool:
+    """Return True iff strings a and b differ by exactly one insert/delete/replace."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1 or a == b:
+        return False
+    if la == lb:
+        return sum(1 for ca, cb in zip(a, b) if ca != cb) == 1
+    shorter, longer = (a, b) if la < lb else (b, a)
+    i = j = diffs = 0
+    while i < len(shorter) and j < len(longer):
+        if shorter[i] != longer[j]:
+            diffs += 1
+            if diffs > 1:
+                return False
+            j += 1
+        else:
+            i += 1
+            j += 1
+    return True
+
+
+def _reconcile_evidence_id(raw_id: str, available_ids: List[str]) -> Optional[str]:
+    """Match exact IDs, or uniquely recover a >=24-char UUID with a 1-char LLM copy slip."""
+    candidate = str(raw_id or "").strip()
+    if not candidate:
+        return None
+    if candidate in available_ids:
+        return candidate
+
+    lower_map = {eid.lower(): eid for eid in available_ids}
+    if candidate.lower() in lower_map:
+        return lower_map[candidate.lower()]
+
+    # Only attempt fuzzy/prefix recovery on UUID-length strings so short fake IDs still fail.
+    if len(candidate) < 24:
+        return None
+
+    cand_lower = candidate.lower()
+    prefix_matches = [eid for eid in available_ids if eid.lower().startswith(cand_lower)]
+    if len(prefix_matches) == 1:
+        return prefix_matches[0]
+
+    if len(candidate) >= 32:
+        near_matches = [
+            eid for eid in available_ids if _edit_distance_is_one(cand_lower, eid.lower())
+        ]
+        if len(near_matches) == 1:
+            return near_matches[0]
+
+    return None
+
+
+def _reconcile_evidence_list(
+    raw_ids: List[str], available_ids: List[str]
+) -> tuple[List[str], List[str]]:
+    """Resolve evidence IDs against available_ids, returning (resolved, unresolved)."""
+    resolved: List[str] = []
+    unresolved: List[str] = []
+    seen = set()
+    for raw_id in raw_ids:
+        matched = _reconcile_evidence_id(raw_id, available_ids)
+        if matched is None:
+            unresolved.append(raw_id)
+        elif matched not in seen:
+            seen.add(matched)
+            resolved.append(matched)
+    return resolved, unresolved
+
+
 class HypothesisOutput(BaseModel):
     task_id: str = Field(..., min_length=1)
     hypothesis: str = Field(..., min_length=1)
@@ -377,10 +481,6 @@ def hypothesis_generator(state: HypothesisAgentState) -> Dict[str, Any]:
     ):
         raise ValueError("Retrieved evidence IDs must contain valid strings.")
 
-    # Support legacy GROQ_API_KEY1 alias if GROQ_API_KEY is unset.
-    if not os.getenv("GROQ_API_KEY", "").strip() and os.getenv("GROQ_API_KEY1", "").strip():
-        os.environ["GROQ_API_KEY"] = os.environ["GROQ_API_KEY1"].strip()
-
     model_override = (
         os.getenv("HYPOTHESIS_GROQ_MODEL", "").strip()
         or os.getenv("GROQ_MODEL", "").strip()
@@ -401,15 +501,41 @@ def hypothesis_generator(state: HypothesisAgentState) -> Dict[str, Any]:
         "Never substitute incident_id for task_id."
     )
 
-    try:
-        response_data = call_groq_json(
-            system_prompt=system_prompt,
-            user_prompt=prompt,
-            temperature=0.0,
-            model_override=model_override,
-        )
-    except GroqClientError as exc:
-        raise ValueError(f"Hypothesis LLM call failed: {exc}") from exc
+    candidate_keys = _resolve_hypothesis_api_keys(task_id)
+    response_data = None
+    last_exc: Optional[GroqClientError] = None
+
+    if candidate_keys:
+        for idx, api_key in enumerate(candidate_keys):
+            try:
+                response_data = call_groq_json(
+                    system_prompt=system_prompt,
+                    user_prompt=prompt,
+                    temperature=0.0,
+                    model_override=model_override,
+                    api_key_override=api_key,
+                )
+                break
+            except GroqClientError as exc:
+                last_exc = exc
+                err_str = str(exc)
+                # Retry on next key in pool if this key hit rate limits (429) or auth failure (401)
+                if ("429" in err_str or "401" in err_str) and idx < len(candidate_keys) - 1:
+                    continue
+                raise ValueError(f"Hypothesis LLM call failed: {exc}") from exc
+    else:
+        try:
+            response_data = call_groq_json(
+                system_prompt=system_prompt,
+                user_prompt=prompt,
+                temperature=0.0,
+                model_override=model_override,
+            )
+        except GroqClientError as exc:
+            raise ValueError(f"Hypothesis LLM call failed: {exc}") from exc
+
+    if response_data is None:
+        raise ValueError(f"Hypothesis LLM call failed: {last_exc}")
 
     cleaned_response = dict(response_data)
     cleaned_response.pop("_usage", None)
@@ -420,15 +546,21 @@ def hypothesis_generator(state: HypothesisAgentState) -> Dict[str, Any]:
             f"Task ID mismatch. Expected {task_id}, received {result.task_id}."
         )
 
-    available_ids = set(retrieved_evidence_ids)
-    supporting_ids = set(result.supporting_evidence)
-    contradicting_ids = set(result.contradicting_evidence)
+    resolved_supporting, bad_supporting = _reconcile_evidence_list(
+        result.supporting_evidence, retrieved_evidence_ids
+    )
+    resolved_contradicting, bad_contradicting = _reconcile_evidence_list(
+        result.contradicting_evidence, retrieved_evidence_ids
+    )
 
-    invalid_ids = (supporting_ids | contradicting_ids) - available_ids
+    invalid_ids = set(bad_supporting) | set(bad_contradicting)
     if invalid_ids:
         raise ValueError(f"LLM generated invalid evidence IDs: {invalid_ids}")
 
-    overlapping_ids = supporting_ids & contradicting_ids
+    result.supporting_evidence = resolved_supporting
+    result.contradicting_evidence = resolved_contradicting
+
+    overlapping_ids = set(resolved_supporting) & set(resolved_contradicting)
     if overlapping_ids:
         raise ValueError(
             f"Evidence IDs cannot be both supporting and contradicting: {overlapping_ids}"

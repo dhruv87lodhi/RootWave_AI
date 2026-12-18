@@ -191,9 +191,12 @@ export async function uploadEvidence(
   };
 }
 
-export async function runInvestigation(incidentId) {
+export async function runInvestigation(incidentId, { background = true } = {}) {
+  const params = new URLSearchParams({
+    background: background ? "true" : "false",
+  });
   return request(
-    `/api/incidents/${encodeURIComponent(incidentId)}/investigate`,
+    `/api/incidents/${encodeURIComponent(incidentId)}/investigate?${params.toString()}`,
     { method: "POST" }
   );
 }

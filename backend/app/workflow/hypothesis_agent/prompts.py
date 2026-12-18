@@ -1,6 +1,24 @@
 import json
 
 
+def _format_chunks_compact(retrieved_chunks):
+    """Strip redundant UUID/metadata boilerplate while preserving 100% of evidence content."""
+    compact = []
+    for chunk in retrieved_chunks or []:
+        if not isinstance(chunk, dict):
+            continue
+        compact.append(
+            {
+                "evidence_ids": chunk.get("source_evidence_ids") or [],
+                "type": chunk.get("representation_type") or chunk.get("evidence_type"),
+                "service": chunk.get("service"),
+                "time_range": chunk.get("time_range"),
+                "content": chunk.get("content"),
+            }
+        )
+    return json.dumps(compact, separators=(",", ":"))
+
+
 def build_hypothesis_prompt(
     task,
     incident_context,
@@ -8,6 +26,7 @@ def build_hypothesis_prompt(
     retrieved_evidence_ids,
     task_id
 ):
+    compact_chunks = _format_chunks_compact(retrieved_chunks)
     prompt = f"""
 You are an expert Site Reliability Engineer (SRE)
 specializing in root cause analysis.
@@ -27,16 +46,16 @@ IMPORTANT:
 3. Do not generate, modify, or guess either identifier.
 
 INVESTIGATION TASK
-{json.dumps(task, indent=2)}
+{json.dumps(task, separators=(",", ":"))}
 
 INCIDENT CONTEXT
-{json.dumps(incident_context, indent=2)}
+{json.dumps(incident_context, separators=(",", ":"))}
 
 RETRIEVED EVIDENCE
-{json.dumps(retrieved_chunks, indent=2)}
+{compact_chunks}
 
 AVAILABLE EVIDENCE IDs:
-{json.dumps(retrieved_evidence_ids, indent=2)}
+{json.dumps(retrieved_evidence_ids)}
 
 INVESTIGATION INSTRUCTIONS
 

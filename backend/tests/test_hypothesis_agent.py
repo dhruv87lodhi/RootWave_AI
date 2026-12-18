@@ -630,3 +630,94 @@ def test_hypothesis_agent_execution_propagates_completed_and_failed_to_merge():
     assert [t["task_id"] for t in merged["completed_tasks"]] == ["TASK-001"]
     assert [t["task_id"] for t in merged["failed_tasks"]] == ["TASK-002"]
     assert merged["orchestration_status"] == "COMPLETED"
+
+
+def test_hypothesis_api_key_rotation_and_429_fallback(monkeypatch):
+    from app.services.groq_client import GroqClientError
+    from app.workflow.hypothesis_agent.nodes import _resolve_hypothesis_api_keys
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_primary")
+    monkeypatch.setenv("GROQ_API_KEY1", "gsk_worker_1")
+    monkeypatch.setenv("GROQ_API_KEY2", "gsk_worker_2")
+    monkeypatch.setenv("GROQ_API_KEY3", "<your_groq_api_key_3>")  # placeholder ignored
+    monkeypatch.delenv("HYPOTHESIS_GROQ_API_KEY", raising=False)
+
+    assert _resolve_hypothesis_api_keys("TASK-001") == ["gsk_worker_1", "gsk_worker_2", "gsk_primary"]
+    assert _resolve_hypothesis_api_keys("TASK-002") == ["gsk_worker_2", "gsk_worker_1", "gsk_primary"]
+    assert _resolve_hypothesis_api_keys("TASK-003") == ["gsk_worker_1", "gsk_worker_2", "gsk_primary"]
+
+    # Now set all 3 dedicated keys and verify 429 on first key falls back to second
+    monkeypatch.setenv("GROQ_API_KEY3", "gsk_worker_3")
+    assert _resolve_hypothesis_api_keys("TASK-003")[0] == "gsk_worker_3"
+
+    state = {
+        "task_id": "TASK-001",
+        "task": {"task_id": "TASK-001", "agent_role": {"role_name": "K8s"}, "task": {"title": "Check pods"}},
+        "incident_context": {"incident_id": str(uuid.uuid4()), "title": "Outage"},
+        "retrieved_evidence_ids": ["EV-1"],
+        "retrieved_chunks": [{"chunk_id": "C1", "source_evidence_ids": ["EV-1"], "content": "CrashLoopBackOff"}],
+    }
+    valid_llm = {
+        "task_id": "TASK-001",
+        "hypothesis": "Bad config",
+        "reasoning": "Matched EV-1",
+        "supporting_evidence": ["EV-1"],
+        "contradicting_evidence": [],
+        "evidence_gaps": [],
+    }
+
+    with patch(
+        "app.workflow.hypothesis_agent.nodes.call_groq_json",
+        side_effect=[GroqClientError("Groq API returned 429: TPM limit"), valid_llm],
+    ) as mock_groq:
+        out = hypothesis_generator(state)
+
+    assert out["candidate_hypotheses"][0]["task_id"] == "TASK-001"
+    assert mock_groq.call_count == 2
+    assert mock_groq.call_args_list[0].kwargs["api_key_override"] == "gsk_worker_1"
+    assert mock_groq.call_args_list[1].kwargs["api_key_override"] == "gsk_worker_2"
+
+    # Verify 401 invalid API key on dedicated key also fails over to next key
+    with patch(
+        "app.workflow.hypothesis_agent.nodes.call_groq_json",
+        side_effect=[GroqClientError("Groq API returned 401: Invalid API Key"), valid_llm],
+    ) as mock_groq_401:
+        out_401 = hypothesis_generator(state)
+
+    assert out_401["candidate_hypotheses"][0]["task_id"] == "TASK-001"
+    assert mock_groq_401.call_count == 2
+
+
+def test_hypothesis_generator_recovers_single_char_uuid_slip(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    real_uuid = "5e75e38e-fc34-41bd-a130-97828c5813c9"
+    other_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+    state = {
+        "task_id": "TASK-002",
+        "task": _sample_task("TASK-002"),
+        "incident_context": _sample_incident_context(),
+        "retrieved_evidence_ids": [real_uuid, other_uuid],
+        "retrieved_chunks": [
+            {"chunk_id": "C1", "source_evidence_ids": [real_uuid, other_uuid], "content": "Deploy audit"}
+        ],
+    }
+
+    # Dropped trailing character (35-char prefix) must uniquely resolve to real_uuid
+    truncated_llm = {
+        "task_id": "TASK-002",
+        "hypothesis": "Skipped peer review",
+        "reasoning": "Audit log matches",
+        "supporting_evidence": ["5e75e38e-fc34-41bd-a130-97828c5813c"],
+        "contradicting_evidence": [],
+        "evidence_gaps": [],
+    }
+    with patch("app.workflow.hypothesis_agent.nodes.call_groq_json", return_value=truncated_llm):
+        out = hypothesis_generator(state)
+    assert out["candidate_hypotheses"][0]["supporting_evidence"] == [real_uuid]
+
+    # Truly hallucinated short or unrelated IDs must still raise
+    bad_llm = dict(truncated_llm, supporting_evidence=["5e75e38e-0000-0000-0000-000000000000"])
+    with patch("app.workflow.hypothesis_agent.nodes.call_groq_json", return_value=bad_llm):
+        with pytest.raises(ValueError, match="invalid evidence IDs"):
+            hypothesis_generator(state)
