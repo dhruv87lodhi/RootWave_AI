@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.db.database import SessionLocal
-from app.db.models import EvidenceItem, Incident
+from app.db.models import EvidenceChunk, EvidenceItem, Incident
 from app.main import app
 
 client = TestClient(app)
@@ -24,6 +24,9 @@ def cleanup_benchmark_test_data():
     if _created_test_incident_ids:
         session = SessionLocal()
         try:
+            session.query(EvidenceChunk).filter(
+                EvidenceChunk.incident_id.in_(_created_test_incident_ids)
+            ).delete(synchronize_session=False)
             session.query(EvidenceItem).filter(
                 EvidenceItem.incident_id.in_(_created_test_incident_ids)
             ).delete(synchronize_session=False)
