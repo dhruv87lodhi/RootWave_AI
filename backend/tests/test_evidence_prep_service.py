@@ -308,3 +308,28 @@ def test_preprocess_logs_clustering():
     assert db_cluster["time_range"]["start"] == "2026-11-13T10:00:00Z"
     assert db_cluster["time_range"]["end"] == "2026-11-13T10:01:00Z"
 
+
+def test_preprocess_logs_caps_high_volume_source_ids():
+    from app.services.preprocessors.logs import preprocess_logs
+
+    evidence = [
+        {
+            "evidence_id": f"ev-log-{i:03d}",
+            "incident_id": "inc-04",
+            "evidence_type": "application_log",
+            "service_name": "checkout-service",
+            "content": f"ConfigParseError: failed for replica {i}",
+            "timestamp": f"2026-11-18T14:{10 + (i // 60):02d}:{i % 60:02d}Z",
+        }
+        for i in range(30)
+    ]
+
+    results = preprocess_logs(evidence)
+    assert len(results) == 1
+    cluster = results[0]
+    assert cluster["metadata"]["cluster_count"] == 30
+    assert len(cluster["source_ids"]) == 15
+    assert cluster["source_ids"][0] == "ev-log-000"
+    assert cluster["source_ids"][-1] == "ev-log-029"
+
+

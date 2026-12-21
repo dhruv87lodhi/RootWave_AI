@@ -60,6 +60,24 @@ def _regex_template_fallback(content: str) -> str:
     return content.strip()
 
 
+MAX_SAMPLE_SOURCE_IDS = 15
+
+
+def _sample_source_ids(source_ids: List[str], max_items: int = MAX_SAMPLE_SOURCE_IDS) -> List[str]:
+    """Return representative sample IDs (first, middle, last) when volume exceeds max_items."""
+    if len(source_ids) <= max_items:
+        return source_ids
+    third = max_items // 3
+    mid_start = max(0, (len(source_ids) - third) // 2)
+    sampled = (
+        source_ids[:third]
+        + source_ids[mid_start : mid_start + third]
+        + source_ids[-third:]
+    )
+    # Deduplicate while preserving order
+    return list(dict.fromkeys(sampled))
+
+
 def preprocess_logs(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Preprocess log evidence by grouping similar log messages using Drain3 template mining.
 
@@ -155,6 +173,7 @@ def preprocess_logs(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             end_time = None
 
         count = len(cluster["source_ids"])
+        sampled_ids = _sample_source_ids(cluster["source_ids"])
         time_range = {"start": start_time, "end": end_time}
 
         output.append({
@@ -162,12 +181,13 @@ def preprocess_logs(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "evidence_type": cluster["evidence_type"],
             "representation_type": cluster["representation_type"],
             "content": cluster["content"],
-            "source_ids": cluster["source_ids"],
+            "source_ids": sampled_ids,
             "timestamp": None,
             "time_range": time_range,
             "service_name": cluster["service_name"],
             "metadata": {
                 "cluster_count": count,
+                "sampled_source_ids_count": len(sampled_ids),
             },
         })
 
