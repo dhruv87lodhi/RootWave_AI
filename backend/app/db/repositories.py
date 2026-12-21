@@ -112,9 +112,21 @@ def create_evidence_batch(
 
     if to_insert:
         db.add_all(to_insert)
+        db.flush()
+        inserted_ids = [item.evidence_id for item in to_insert]
         db.commit()
-        for item in to_insert:
-            db.refresh(item)
+        refreshed = list(
+            db.execute(
+                select(EvidenceItem).where(EvidenceItem.evidence_id.in_(inserted_ids))
+            )
+            .scalars()
+            .all()
+        )
+        refreshed_by_id = {it.evidence_id: it for it in refreshed}
+        to_insert = [
+            refreshed_by_id.get(eid, orig)
+            for eid, orig in zip(inserted_ids, to_insert)
+        ]
 
     return to_insert, skipped_count
 
