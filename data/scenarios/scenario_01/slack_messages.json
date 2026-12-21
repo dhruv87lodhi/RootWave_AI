@@ -1,0 +1,92 @@
+[
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:15:30Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "pagerduty-bot",
+    "message": "SEV2 Alert triggered: checkout-service 0/6 pods ready and api-gateway 503/504 errors spiking."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:17:10Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "rahul.oncall",
+    "message": "Investigating now. Checking checkout-staging first \u2014 staging looks totally healthy, 6/6 pods up."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:22:00Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "priya.dev",
+    "message": "ok"
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:25:40Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "rahul.oncall",
+    "message": "Wait, I was looking at staging namespace by mistake. Switching to production \u2014 all 6 prod pods are in CrashLoopBackOff."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:33:50Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "rahul.oncall",
+    "message": "Tried kubectl rollout undo on deployment/checkout-service, but it had no effect. Pods are still crashing."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:36:15Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "ananya.sre",
+    "message": "Root cause found! Production ConfigMap revision 42 from PR #1893 has a typo: CHECKOUT_DB_POOL_MAX=5O (letter O instead of zero 0)."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:38:00Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "vikram.eng",
+    "message": "My bad \u2014 I bypassed branch protection on PR #1893 and CI config-validate skipped because of a path-filter bug."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:40:20Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "ananya.sre",
+    "message": "Approved and merged revert PR #1896 restoring CHECKOUT_DB_POOL_MAX=50. Waiting for ArgoCD sync."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:44:40Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "ananya.sre",
+    "message": "ArgoCD synced revision 43 and pods replaced. All 6/6 checkout-service pods are Ready and 503 errors dropped to 0%."
+  },
+  {
+    "evidence_type": "slack_message",
+    "timestamp": "2026-11-18T14:50:00Z",
+    "service": "checkout-service",
+    "channel": "#inc-checkout-sev2",
+    "thread_ts": "1731939330.000100",
+    "user": "rahul.oncall",
+    "message": "Incident resolved. Monitoring confirms full recovery."
+  }
+]

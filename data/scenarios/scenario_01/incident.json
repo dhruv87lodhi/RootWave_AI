@@ -1,7 +1,8 @@
 {
-  "title": "Order service CrashLoopBackOff following bad ConfigMap deployment",
-  "original_text": "Order service pods entered CrashLoopBackOff after an emergency configuration update. The deployment rolled out to production without prior validation, causing checkout outages.",
-  "affected_service": "order-service",
-  "severity": "SEV1",
-  "started_at": "2026-10-24T09:30:00+05:30"
+  "title": "Checkout service CrashLoopBackOff and 503/504 gateway errors in production",
+  "original_text": "Production checkout-service pods entered CrashLoopBackOff across all 6 replicas starting around 14:12 UTC, resulting in 0/6 ready endpoints, api-gateway 503/504 errors, and elevated CPU usage. Staging remains healthy.",
+  "affected_service": "checkout-service",
+  "severity": "SEV2",
+  "started_at": "2026-11-18T14:12:41Z",
+  "ended_at": "2026-11-18T14:50:00Z"
 }

@@ -1,0 +1,53 @@
+[
+  {
+    "evidence_type": "ticket",
+    "issue_key": "INC-4401",
+    "timestamp": "2026-11-18T14:15:25Z",
+    "service": "checkout-service",
+    "issue_type": "Incident",
+    "priority": "High",
+    "status": "Open",
+    "assignee": "rahul.oncall",
+    "summary": "SEV2: checkout-service CrashLoopBackOff (0/6 pods ready) and api-gateway 503/504 errors"
+  },
+  {
+    "evidence_type": "ticket",
+    "issue_key": "INC-4401",
+    "timestamp": "2026-11-18T14:35:00Z",
+    "service": "checkout-service",
+    "issue_type": "Comment",
+    "status": "Investigating",
+    "assignee": "ananya.sre",
+    "summary": "rollout undo did not recover pods because ConfigMap checkout-prod-config revision 42 is decoupled from deployment history."
+  },
+  {
+    "evidence_type": "ticket",
+    "issue_key": "INC-4401",
+    "timestamp": "2026-11-18T14:50:00Z",
+    "service": "checkout-service",
+    "issue_type": "Resolution",
+    "status": "Resolved",
+    "assignee": "ananya.sre",
+    "summary": "Reverted malformed ConfigMap value CHECKOUT_DB_POOL_MAX=5O back to 50 via PR #1896 and replaced pods. All 6/6 pods healthy."
+  },
+  {
+    "evidence_type": "ticket",
+    "issue_key": "CHG-1893",
+    "timestamp": "2026-11-18T13:58:00Z",
+    "service": "checkout-service",
+    "issue_type": "ChangeRequest",
+    "status": "Pending Review",
+    "reporter": "vikram.eng",
+    "summary": "Increase production checkout DB pool max to 50; code review requested from CODEOWNER."
+  },
+  {
+    "evidence_type": "ticket",
+    "issue_key": "CHG-1893",
+    "timestamp": "2026-11-18T14:09:45Z",
+    "service": "checkout-service",
+    "issue_type": "Audit",
+    "status": "Merged With Override",
+    "reporter": "vikram.eng",
+    "summary": "Contributing factors: branch-protection approval bypass used on PR #1893, QA skipped, and CI config validation skipped due to path-filter bug."
+  }
+]

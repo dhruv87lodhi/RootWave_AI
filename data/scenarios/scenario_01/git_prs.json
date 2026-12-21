@@ -1,0 +1,43 @@
+[
+  {
+    "evidence_type": "github_pr",
+    "source_record_id": "PR-1893",
+    "timestamp": "2026-11-18T14:09:40Z",
+    "service": "checkout-service",
+    "pr_number": 1893,
+    "author": "vikram.eng",
+    "title": "Bump production CHECKOUT_DB_POOL_MAX to 50",
+    "status": "merged",
+    "approval_bypassed": true,
+    "ci_validation_status": "skipped (path-filter bug)",
+    "diff": "- CHECKOUT_DB_POOL_MAX: \"25\"\n+ CHECKOUT_DB_POOL_MAX: \"5O\"",
+    "message": "PR #1893 merged with branch-protection bypass; changed prod ConfigMap CHECKOUT_DB_POOL_MAX to '5O' (letter O instead of zero). Staging ConfigMap was untouched (50)."
+  },
+  {
+    "evidence_type": "github_pr",
+    "source_record_id": "PR-1891",
+    "timestamp": "2026-11-18T13:20:00Z",
+    "service": "payment-service",
+    "pr_number": 1891,
+    "author": "neha.dev",
+    "title": "Update README badges and formatting in payment-service",
+    "status": "merged",
+    "approval_bypassed": false,
+    "ci_validation_status": "passed",
+    "message": "Unrelated documentation change in payment-service README.md."
+  },
+  {
+    "evidence_type": "github_pr",
+    "source_record_id": "PR-1896",
+    "timestamp": "2026-11-18T14:40:15Z",
+    "service": "checkout-service",
+    "pr_number": 1896,
+    "author": "ananya.sre",
+    "title": "Revert PR #1893: fix CHECKOUT_DB_POOL_MAX typo from 5O to 50",
+    "status": "merged",
+    "approval_bypassed": false,
+    "ci_validation_status": "passed",
+    "diff": "- CHECKOUT_DB_POOL_MAX: \"5O\"\n+ CHECKOUT_DB_POOL_MAX: \"50\"",
+    "message": "Revert PR #1896 fixing malformed production ConfigMap value CHECKOUT_DB_POOL_MAX from '5O' to '50'."
+  }
+]
