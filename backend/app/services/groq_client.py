@@ -113,7 +113,7 @@ def call_groq_json(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: Dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
@@ -121,7 +121,10 @@ def call_groq_json(
         ],
         "response_format": {"type": "json_object"},
         "temperature": temperature,
+        "max_completion_tokens": 8192,
     }
+    if "gpt-oss" in model.lower():
+        payload["reasoning_effort"] = "low"
 
     for attempt in range(3):
         try:
@@ -136,6 +139,8 @@ def call_groq_json(
 
         if resp.status_code == 429 and attempt < 2:
             time.sleep(_rate_limit_wait_seconds(resp))
+            continue
+        if resp.status_code == 400 and "json_validate_failed" in resp.text and attempt < 2:
             continue
         break
 

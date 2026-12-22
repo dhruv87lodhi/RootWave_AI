@@ -123,7 +123,7 @@ def _call_groq_api(prompt: str, api_key: str) -> tuple[Optional[Dict[str, Any]],
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
+        payload: Dict[str, Any] = {
             "model": groq_model,
             "messages": [
                 {"role": "system", "content": "You are an expert SRE and RCA system assistant. You output only valid JSON."},
@@ -131,7 +131,10 @@ def _call_groq_api(prompt: str, api_key: str) -> tuple[Optional[Dict[str, Any]],
             ],
             "response_format": {"type": "json_object"},
             "temperature": 0.1,
+            "max_completion_tokens": 8192,
         }
+        if "gpt-oss" in groq_model.lower():
+            payload["reasoning_effort"] = "low"
         resp = httpx.post(
             "https://api.groq.com/openai/v1/chat/completions",
             headers=headers,
