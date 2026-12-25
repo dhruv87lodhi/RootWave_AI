@@ -1,0 +1,565 @@
+"""Nodes 1 and 2 for the Contradiction Agent.
+
+Node 1: generate_test_questions
+    Loads consolidated hypotheses from `aggregated_rca_reports` in PostgreSQL
+    and calls Groq (`call_groq_json`) to generate 1-2 falsification test
+    questions, retrieval queries, and required claims per hypothesis.
+
+Node 2: retrieve_counter_evidence
+    Uses `search_chunks` (Shared RAG) with both `test_questions` and
+    `search_queries` (`filters=None`, `top_k=5` per query), deduplicates
+    chunks per hypothesis retaining the highest similarity score, and collects
+    unique original evidence IDs from `source_evidence_ids`.
+
+Nodes 3-5 are intentionally out of scope for this module.
+"""
+
+import json
+import logging
+import os
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID
+
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import text
+
+from app.db.database import SessionLocal
+from app.services.groq_client import (
+    GroqClientError,
+    call_groq_json,
+    clean_api_key,
+    format_rate_limit_notice,
+    is_rate_limit_error,
+    reload_env_if_changed,
+)
+from app.services.rag_retriever import search_chunks
+
+from .prompts import TEST_QUESTIONS_SYSTEM_PROMPT, build_test_questions_prompt
+from .state import ContradictionAgentState
+
+logger = logging.getLogger(__name__)
+
+STATUS_FAILED = "FAILED"
+
+COUNTER_EVIDENCE_TOP_K = 5
+QUERY_FAILURE_PREFIX = "retrieve_counter_evidence: Query failed"
+
+
+# ---------------------------------------------------------------------------
+# Pydantic Validation Schemas for Node 1
+# ---------------------------------------------------------------------------
+
+
+class HypothesisTestPlan(BaseModel):
+    hypothesis_id: str = Field(..., min_length=1)
+    test_questions: List[str] = Field(..., min_length=1, max_length=2)
+    search_queries: List[str] = Field(default_factory=list)
+    required_claims: List[str] = Field(default_factory=list)
+
+
+class TestQuestionsResponse(BaseModel):
+    hypotheses: List[HypothesisTestPlan] = Field(..., min_length=1)
+
+
+# ---------------------------------------------------------------------------
+# Shared Helpers
+# ---------------------------------------------------------------------------
+
+
+def _copy_state_lists(state: ContradictionAgentState) -> Tuple[List[str], List[Any]]:
+    errors = list(state.get("errors") or [])
+    warnings = list(state.get("api_limit_warnings") or [])
+    return errors, warnings
+
+
+def _resolve_contradiction_groq_config() -> Tuple[str, Optional[str]]:
+    """Resolve dedicated Contradiction Agent Groq API key and model.
+
+    Strict API key isolation: uses ONLY `CONTRADICTION_GROQ_API_KEY` (no fallback
+    to `GROQ_API_KEY`). Model falls back from `CONTRADICTION_GROQ_MODEL` to
+    `GROQ_MODEL`.
+    """
+    reload_env_if_changed()
+    api_key = clean_api_key(os.getenv("CONTRADICTION_GROQ_API_KEY", ""))
+    model = (
+        os.getenv("CONTRADICTION_GROQ_MODEL", "").strip()
+        or os.getenv("GROQ_MODEL", "").strip()
+        or None
+    )
+    return api_key, model
+
+
+def _clean_string_list(values: Any) -> List[str]:
+    """Strip strings and remove empties while preserving order."""
+    if not isinstance(values, list):
+        return []
+    cleaned: List[str] = []
+    for item in values:
+        if isinstance(item, str):
+            text_val = item.strip()
+            if text_val:
+                cleaned.append(text_val)
+    return cleaned
+
+
+def _fetch_aggregated_report(incident_id: str) -> Optional[Dict[str, Any]]:
+    """Fetch `aggregated_rca_reports.report` for `incident_id` via SessionLocal."""
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            text("SELECT report FROM aggregated_rca_reports WHERE incident_id = :iid"),
+            {"iid": incident_id},
+        ).fetchone()
+    finally:
+        db.close()
+
+    if not row or row[0] is None:
+        return None
+
+    raw_report = row[0]
+    if isinstance(raw_report, str):
+        parsed = json.loads(raw_report)
+        if not isinstance(parsed, dict):
+            raise ValueError("Aggregated report JSON must be an object.")
+        return parsed
+
+    if not isinstance(raw_report, dict):
+        raise ValueError("Aggregated report must be a JSON object.")
+
+    return raw_report
+
+
+def _normalize_hypotheses(raw_hypotheses: Any) -> List[Dict[str, Any]]:
+    """Validate and normalize `consolidated_hypotheses` from the aggregated report."""
+    if not isinstance(raw_hypotheses, list):
+        return []
+
+    normalized: List[Dict[str, Any]] = []
+    for idx, item in enumerate(raw_hypotheses, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(
+                f"Consolidated hypothesis at index {idx - 1} must be a dictionary."
+            )
+        hypothesis_id = str(item.get("hypothesis_id") or "").strip()
+        if not hypothesis_id:
+            raise ValueError(
+                f"Consolidated hypothesis at index {idx - 1} is missing hypothesis_id."
+            )
+        hypothesis_text = str(item.get("hypothesis") or "").strip()
+        if not hypothesis_text:
+            raise ValueError(
+                f"Consolidated hypothesis '{hypothesis_id}' is missing hypothesis text."
+            )
+
+        entry = dict(item)
+        entry["hypothesis_id"] = hypothesis_id
+        entry["hypothesis"] = hypothesis_text
+        normalized.append(entry)
+
+    return normalized
+
+
+def _validate_test_questions_response(
+    response_data: Dict[str, Any],
+    expected_ids: List[str],
+) -> List[Dict[str, Any]]:
+    """Validate Groq JSON payload, ensuring exact hypothesis ID coverage and structure."""
+    if not isinstance(response_data, dict):
+        raise ValueError("Groq response must be a JSON object.")
+
+    cleaned_payload = dict(response_data)
+    cleaned_payload.pop("_usage", None)
+
+    raw_items = cleaned_payload.get("hypotheses")
+    if not isinstance(raw_items, list) or not raw_items:
+        raise ValueError("LLM response must contain a non-empty 'hypotheses' list.")
+
+    # Pre-clean string lists before Pydantic validation so whitespace-only items fail cleanly.
+    sanitized_items: List[Dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            raise ValueError("Each item in 'hypotheses' must be a JSON object.")
+        sanitized_items.append(
+            {
+                "hypothesis_id": str(item.get("hypothesis_id") or "").strip(),
+                "test_questions": _clean_string_list(item.get("test_questions")),
+                "search_queries": _clean_string_list(item.get("search_queries")),
+                "required_claims": _clean_string_list(item.get("required_claims")),
+            }
+        )
+
+    try:
+        validated = TestQuestionsResponse.model_validate({"hypotheses": sanitized_items})
+    except ValidationError as exc:
+        raise ValueError(f"Invalid test questions response structure: {exc}") from exc
+
+    expected_set = set(expected_ids)
+    by_id: Dict[str, Dict[str, Any]] = {}
+    duplicates: List[str] = []
+    unknown: List[str] = []
+
+    for plan in validated.hypotheses:
+        hid = plan.hypothesis_id
+        if hid in by_id:
+            duplicates.append(hid)
+            continue
+        if hid not in expected_set:
+            unknown.append(hid)
+            continue
+        by_id[hid] = plan.model_dump()
+
+    if duplicates:
+        raise ValueError(f"Duplicate hypothesis_id values in LLM response: {duplicates}")
+    if unknown:
+        raise ValueError(f"Unknown hypothesis_id values in LLM response: {unknown}")
+
+    missing = [hid for hid in expected_ids if hid not in by_id]
+    if missing:
+        raise ValueError(
+            f"LLM response is missing test questions for hypotheses: {missing}"
+        )
+
+    # Preserve original hypothesis ordering.
+    return [by_id[hid] for hid in expected_ids]
+
+
+# ---------------------------------------------------------------------------
+# NODE 1: GENERATE TEST QUESTIONS
+# ---------------------------------------------------------------------------
+
+
+def generate_test_questions(state: ContradictionAgentState) -> Dict[str, Any]:
+    """Node 1: Load consolidated hypotheses and generate falsification test plans."""
+    errors, warnings = _copy_state_lists(state)
+
+    incident_id = str(state.get("incident_id") or "").strip()
+    if not incident_id:
+        errors.append("generate_test_questions: Missing or empty incident_id.")
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    # 1. Load aggregated RCA report from PostgreSQL.
+    try:
+        report = _fetch_aggregated_report(incident_id)
+    except Exception as exc:
+        logger.exception(
+            "Failed to load aggregated RCA report for incident %s", incident_id
+        )
+        errors.append(
+            f"generate_test_questions: Database error loading report for '{incident_id}': {exc}"
+        )
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    if report is None:
+        errors.append(
+            f"generate_test_questions: No aggregated RCA report found for incident '{incident_id}'."
+        )
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    # 2. Extract and validate consolidated hypotheses.
+    try:
+        hypotheses = _normalize_hypotheses(report.get("consolidated_hypotheses"))
+    except ValueError as exc:
+        errors.append(f"generate_test_questions: Invalid consolidated_hypotheses: {exc}")
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    if not hypotheses:
+        errors.append(
+            f"generate_test_questions: Report for incident '{incident_id}' contains no consolidated_hypotheses."
+        )
+        return {
+            "hypotheses": [],
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    expected_ids = [h["hypothesis_id"] for h in hypotheses]
+
+    # Check for duplicate hypothesis IDs in the source report.
+    if len(set(expected_ids)) != len(expected_ids):
+        errors.append(
+            "generate_test_questions: Source report contains duplicate hypothesis_id values."
+        )
+        return {
+            "hypotheses": hypotheses,
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    # 3. Resolve dedicated Groq API key (no fallback to GROQ_API_KEY; model may fall back to GROQ_MODEL).
+    api_key, model_override = _resolve_contradiction_groq_config()
+    if not api_key:
+        errors.append(
+            "generate_test_questions: CONTRADICTION_GROQ_API_KEY is not configured "
+            "(fallback to GROQ_API_KEY is disabled)."
+        )
+        return {
+            "hypotheses": hypotheses,
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    # 4. Call Groq LLM to generate test questions, search queries, and required claims.
+    user_prompt = build_test_questions_prompt(
+        incident_id=incident_id,
+        hypotheses=hypotheses,
+        incident_window=state.get("incident_window"),
+    )
+
+    try:
+        response_data = call_groq_json(
+            system_prompt=TEST_QUESTIONS_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            temperature=0.1,
+            model_override=model_override,
+            api_key_override=api_key,
+        )
+    except GroqClientError as exc:
+        err_str = str(exc)
+        errors.append(f"generate_test_questions: Groq LLM call failed: {err_str}")
+        if is_rate_limit_error(err_str):
+            warnings.append(
+                format_rate_limit_notice(
+                    "Contradiction Agent - generate_test_questions", err_str
+                )
+            )
+        return {
+            "hypotheses": hypotheses,
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+    except Exception as exc:
+        err_str = str(exc)
+        errors.append(
+            f"generate_test_questions: Unexpected error calling Groq LLM: {err_str}"
+        )
+        if is_rate_limit_error(err_str):
+            warnings.append(
+                format_rate_limit_notice(
+                    "Contradiction Agent - generate_test_questions", err_str
+                )
+            )
+        return {
+            "hypotheses": hypotheses,
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    # 5. Validate response structure and hypothesis ID coverage.
+    try:
+        test_questions = _validate_test_questions_response(response_data, expected_ids)
+    except ValueError as exc:
+        errors.append(f"generate_test_questions: {exc}")
+        return {
+            "hypotheses": hypotheses,
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    return {
+        "hypotheses": hypotheses,
+        "test_questions": test_questions,
+        "errors": errors,
+        "api_limit_warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
+# NODE 2: RETRIEVE COUNTER-EVIDENCE
+# ---------------------------------------------------------------------------
+
+
+def _build_queries_for_hypothesis(plan: Dict[str, Any]) -> List[str]:
+    """Collect deduplicated queries from both `test_questions` and `search_queries`."""
+    raw_queries = _clean_string_list(plan.get("test_questions")) + _clean_string_list(
+        plan.get("search_queries")
+    )
+    queries: List[str] = []
+    seen = set()
+    for query in raw_queries:
+        if query not in seen:
+            seen.add(query)
+            queries.append(query)
+    return queries
+
+
+def _collect_original_evidence_ids(
+    retrieved_chunks: Dict[str, List[Dict[str, Any]]],
+) -> List[str]:
+    """Extract unique original evidence IDs from `source_evidence_ids` (never chunk_id)."""
+    evidence_ids: List[str] = []
+    seen = set()
+    for chunks in retrieved_chunks.values():
+        for chunk in chunks:
+            source_ids = chunk.get("source_evidence_ids")
+            if not isinstance(source_ids, list):
+                continue
+            for ev_id in source_ids:
+                ev_str = str(ev_id).strip()
+                if ev_str and ev_str not in seen:
+                    seen.add(ev_str)
+                    evidence_ids.append(ev_str)
+    return evidence_ids
+
+
+def retrieve_counter_evidence(state: ContradictionAgentState) -> Dict[str, Any]:
+    """Node 2: Retrieve relevant evidence chunks per hypothesis from Shared RAG."""
+    errors, warnings = _copy_state_lists(state)
+
+    incident_id_raw = str(state.get("incident_id") or "").strip()
+    if not incident_id_raw:
+        errors.append("retrieve_counter_evidence: Missing or empty incident_id.")
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    try:
+        incident_uuid = UUID(incident_id_raw)
+    except ValueError as exc:
+        errors.append(
+            f"retrieve_counter_evidence: Invalid incident_id UUID '{incident_id_raw}': {exc}"
+        )
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    test_plans = state.get("test_questions")
+    if not isinstance(test_plans, list) or not test_plans:
+        errors.append(
+            "retrieve_counter_evidence: Missing or empty test_questions in state."
+        )
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    retrieved_chunks: Dict[str, List[Dict[str, Any]]] = {}
+    total_queries = 0
+    failed_queries = 0
+
+    try:
+        db = SessionLocal()
+    except Exception as exc:
+        logger.exception("Failed to open database session for counter-evidence retrieval")
+        errors.append(
+            f"retrieve_counter_evidence: Failed to open database session: {exc}"
+        )
+        return {
+            "status": STATUS_FAILED,
+            "errors": errors,
+            "api_limit_warnings": warnings,
+        }
+
+    try:
+        for plan in test_plans:
+            if not isinstance(plan, dict):
+                errors.append(
+                    "retrieve_counter_evidence: Encountered non-dict entry in test_questions."
+                )
+                continue
+
+            hypothesis_id = str(plan.get("hypothesis_id") or "").strip()
+            if not hypothesis_id:
+                errors.append(
+                    "retrieve_counter_evidence: Encountered test_questions entry missing hypothesis_id."
+                )
+                continue
+
+            queries = _build_queries_for_hypothesis(plan)
+            chunks_by_id: Dict[str, Dict[str, Any]] = {}
+
+            for query in queries:
+                total_queries += 1
+                try:
+                    hits = search_chunks(
+                        db=db,
+                        incident_id=incident_uuid,
+                        query=query,
+                        filters=None,
+                        top_k=COUNTER_EVIDENCE_TOP_K,
+                    )
+                except Exception as exc:
+                    failed_queries += 1
+                    logger.warning(
+                        "RAG query failed for hypothesis %s (query=%r): %s",
+                        hypothesis_id,
+                        query,
+                        exc,
+                    )
+                    errors.append(
+                        f"{QUERY_FAILURE_PREFIX} for hypothesis "
+                        f"'{hypothesis_id}' ('{query}'): {exc}"
+                    )
+                    continue
+
+                if not isinstance(hits, list):
+                    continue
+
+                for hit in hits:
+                    if not isinstance(hit, dict):
+                        continue
+                    chunk_id = str(hit.get("chunk_id") or "").strip()
+                    if not chunk_id:
+                        continue
+                    candidate = dict(hit)
+                    existing = chunks_by_id.get(chunk_id)
+                    if existing is None or float(
+                        candidate.get("similarity_score", 0.0)
+                    ) > float(existing.get("similarity_score", 0.0)):
+                        chunks_by_id[chunk_id] = candidate
+
+            ranked_chunks = sorted(
+                chunks_by_id.values(),
+                key=lambda c: float(c.get("similarity_score", 0.0)),
+                reverse=True,
+            )
+            retrieved_chunks[hypothesis_id] = ranked_chunks
+    finally:
+        db.close()
+
+    retrieved_evidence_ids = _collect_original_evidence_ids(retrieved_chunks)
+
+    result: Dict[str, Any] = {
+        "retrieved_chunks": retrieved_chunks,
+        "retrieved_evidence_ids": retrieved_evidence_ids,
+        "errors": errors,
+        "api_limit_warnings": warnings,
+    }
+
+    if total_queries > 0 and failed_queries == total_queries:
+        result["status"] = STATUS_FAILED
+    elif not retrieved_chunks:
+        errors.append(
+            "retrieve_counter_evidence: No valid hypotheses could be processed."
+        )
+        result["status"] = STATUS_FAILED
+
+    # On full or partial success, intentionally omit `status` so Node 2 neither
+    # sets an uncoordinated status string nor falsely marks the workflow COMPLETED.
+    return result
