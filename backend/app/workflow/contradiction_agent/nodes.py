@@ -1,4 +1,4 @@
-"""Nodes 1 and 2 for the Contradiction Agent.
+"""Nodes 1, 2, and 3 for the Contradiction Agent.
 
 Node 1: generate_test_questions
     Loads consolidated hypotheses from `aggregated_rca_reports` in PostgreSQL
@@ -11,19 +11,25 @@ Node 2: retrieve_counter_evidence
     chunks per hypothesis retaining the highest similarity score, and collects
     unique original evidence IDs from `source_evidence_ids`.
 
-Nodes 3-5 are intentionally out of scope for this module.
+Node 3: validate_ids_and_timestamps
+    Pure-Python + PostgreSQL check verifying whether cited evidence IDs exist
+    and whether supporting cause evidence precedes the incident start time.
+
+Nodes 4-5 are intentionally out of scope for this module.
 """
 
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.db.database import SessionLocal
+from app.db.models import EvidenceChunk, EvidenceItem, Incident
 from app.services.groq_client import (
     GroqClientError,
     call_groq_json,
@@ -43,6 +49,7 @@ STATUS_FAILED = "FAILED"
 
 COUNTER_EVIDENCE_TOP_K = 5
 QUERY_FAILURE_PREFIX = "retrieve_counter_evidence: Query failed"
+TIMELINE_CLOCK_SKEW_TOLERANCE_SECONDS = 60
 
 
 # ---------------------------------------------------------------------------
@@ -563,3 +570,250 @@ def retrieve_counter_evidence(state: ContradictionAgentState) -> Dict[str, Any]:
     # On full or partial success, intentionally omit `status` so Node 2 neither
     # sets an uncoordinated status string nor falsely marks the workflow COMPLETED.
     return result
+
+
+# ---------------------------------------------------------------------------
+# NODE 3: VALIDATE IDS AND TIMESTAMPS (PURE PYTHON + DB)
+# ---------------------------------------------------------------------------
+
+
+def _parse_utc_datetime(val: Any) -> Optional[datetime]:
+    """Parse an ISO-8601 string or datetime into a UTC-aware datetime."""
+    if isinstance(val, datetime):
+        return val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, str):
+        clean_val = val.strip()
+        if not clean_val:
+            return None
+        if clean_val.endswith("Z"):
+            clean_val = clean_val[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(clean_val)
+            return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_evidence_ids(items: Any) -> List[str]:
+    """Extract unique evidence ID strings from either string IDs or dicts."""
+    if not isinstance(items, list):
+        return []
+    extracted: List[str] = []
+    seen: Set[str] = set()
+    for item in items:
+        eid: Optional[str] = None
+        if isinstance(item, str):
+            eid = item.strip() or None
+        elif isinstance(item, dict):
+            for key in ("evidence_id", "id", "chunk_id"):
+                val = item.get(key)
+                if isinstance(val, str) and val.strip():
+                    eid = val.strip()
+                    break
+        if eid and eid not in seen:
+            seen.add(eid)
+            extracted.append(eid)
+    return extracted
+
+
+def _collect_chunk_time_bounds(
+    retrieved_chunks: Any,
+) -> Dict[str, Tuple[Optional[datetime], Optional[datetime]]]:
+    """Map source_evidence_ids from Node 2 chunks to their (from, to) timestamps."""
+    bounds: Dict[str, Tuple[Optional[datetime], Optional[datetime]]] = {}
+    if not isinstance(retrieved_chunks, dict):
+        return bounds
+
+    for chunks in retrieved_chunks.values():
+        if not isinstance(chunks, list):
+            continue
+        for chunk in chunks:
+            if not isinstance(chunk, dict):
+                continue
+            tr = chunk.get("time_range")
+            t_from = _parse_utc_datetime(tr.get("from") or tr.get("start")) if isinstance(tr, dict) else None
+            t_to = _parse_utc_datetime(tr.get("to") or tr.get("end")) if isinstance(tr, dict) else None
+            if t_from is None and t_to is None:
+                continue
+            for eid in chunk.get("source_evidence_ids") or []:
+                ev_str = str(eid).strip()
+                if ev_str and ev_str not in bounds:
+                    bounds[ev_str] = (t_from, t_to)
+    return bounds
+
+
+def _load_db_evidence_and_window(
+    incident_id: str,
+    incident_window: Optional[Dict[str, Any]],
+) -> Tuple[Set[str], Dict[str, Tuple[Optional[datetime], Optional[datetime]]], Optional[datetime], Optional[datetime]]:
+    """Fetch valid evidence IDs, evidence timestamps, and incident window from PostgreSQL."""
+    db_ids: Set[str] = set()
+    db_bounds: Dict[str, Tuple[Optional[datetime], Optional[datetime]]] = {}
+
+    win_start = _parse_utc_datetime(
+        (incident_window or {}).get("started_at") or (incident_window or {}).get("from")
+    ) if isinstance(incident_window, dict) else None
+    win_end = _parse_utc_datetime(
+        (incident_window or {}).get("ended_at") or (incident_window or {}).get("to")
+    ) if isinstance(incident_window, dict) else None
+
+    try:
+        incident_uuid = UUID(incident_id)
+    except ValueError:
+        return db_ids, db_bounds, win_start, win_end
+
+    try:
+        db = SessionLocal()
+    except Exception as exc:
+        logger.warning("Node 3 could not open DB session for %s: %s", incident_id, exc)
+        return db_ids, db_bounds, win_start, win_end
+
+    try:
+        inc_row = db.execute(
+            select(Incident).where(Incident.incident_id == incident_uuid)
+        ).scalar_one_or_none()
+        if inc_row is not None:
+            if win_start is None:
+                win_start = _parse_utc_datetime(getattr(inc_row, "started_at", None))
+            if win_end is None:
+                win_end = _parse_utc_datetime(getattr(inc_row, "ended_at", None))
+
+        item_rows = db.execute(
+            select(EvidenceItem.evidence_id, EvidenceItem.event_time).where(
+                EvidenceItem.incident_id == incident_uuid
+            )
+        ).all()
+        if isinstance(item_rows, list):
+            for ev_uuid, event_time in item_rows:
+                ev_str = str(ev_uuid).strip()
+                if not ev_str:
+                    continue
+                db_ids.add(ev_str)
+                dt = _parse_utc_datetime(event_time)
+                if dt is not None:
+                    db_bounds[ev_str] = (dt, dt)
+
+        chunk_rows = db.execute(
+            select(
+                EvidenceChunk.source_evidence_ids,
+                EvidenceChunk.time_range_start,
+                EvidenceChunk.time_range_end,
+            ).where(EvidenceChunk.incident_id == incident_uuid)
+        ).all()
+        if isinstance(chunk_rows, list):
+            for src_ids, t_start_raw, t_end_raw in chunk_rows:
+                if not isinstance(src_ids, list):
+                    continue
+                t_start = _parse_utc_datetime(t_start_raw)
+                t_end = _parse_utc_datetime(t_end_raw)
+                for sid in src_ids:
+                    s_str = str(sid).strip()
+                    if not s_str:
+                        continue
+                    db_ids.add(s_str)
+                    if (t_start is not None or t_end is not None) and s_str not in db_bounds:
+                        db_bounds[s_str] = (t_start, t_end)
+    except Exception as exc:
+        logger.warning("Node 3 DB lookup failed for incident %s: %s", incident_id, exc)
+    finally:
+        db.close()
+
+    return db_ids, db_bounds, win_start, win_end
+
+
+def validate_ids_and_timestamps(state: ContradictionAgentState) -> Dict[str, Any]:
+    """Node 3: Verify cited evidence IDs exist and check cause-before-incident timing."""
+    errors, warnings = _copy_state_lists(state)
+
+    incident_id = str(state.get("incident_id") or "").strip()
+    if not incident_id:
+        errors.append("validate_ids_and_timestamps: Missing or empty incident_id.")
+        return {"status": STATUS_FAILED, "errors": errors, "api_limit_warnings": warnings}
+
+    hypotheses = state.get("hypotheses")
+    if not isinstance(hypotheses, list) or not hypotheses:
+        errors.append("validate_ids_and_timestamps: Missing or empty hypotheses in state.")
+        return {"status": STATUS_FAILED, "errors": errors, "api_limit_warnings": warnings}
+
+    retrieved_chunks = state.get("retrieved_chunks") or {}
+    retrieved_ids = {
+        str(eid).strip()
+        for eid in (state.get("retrieved_evidence_ids") or [])
+        if str(eid).strip()
+    }
+
+    chunk_bounds = _collect_chunk_time_bounds(retrieved_chunks)
+    db_ids, db_bounds, inc_start, inc_end = _load_db_evidence_and_window(
+        incident_id=incident_id,
+        incident_window=state.get("incident_window"),
+    )
+
+    known_ids = db_ids | retrieved_ids
+    time_bounds = {**chunk_bounds, **db_bounds}
+
+    validation_results: Dict[str, Dict[str, Any]] = {}
+
+    for hyp in hypotheses:
+        if not isinstance(hyp, dict):
+            continue
+        hid = str(hyp.get("hypothesis_id") or "").strip()
+        if not hid:
+            continue
+
+        supp_ids = _extract_evidence_ids(hyp.get("supporting_evidence"))
+        contra_ids = _extract_evidence_ids(hyp.get("contradicting_evidence"))
+
+        referenced_ids: List[str] = []
+        for eid in supp_ids + contra_ids:
+            if eid not in referenced_ids:
+                referenced_ids.append(eid)
+
+        valid_ids = [eid for eid in referenced_ids if eid in known_ids]
+        missing_ids = [eid for eid in referenced_ids if eid not in known_ids]
+
+        supp_times: List[datetime] = []
+        for eid in supp_ids:
+            pair = time_bounds.get(eid)
+            if not pair:
+                continue
+            ts = pair[0] or pair[1]
+            if ts is not None:
+                supp_times.append(ts)
+
+        earliest_supp = min(supp_times) if supp_times else None
+        latest_supp = max(supp_times) if supp_times else None
+        timeline_issues: List[str] = []
+
+        tolerance = timedelta(seconds=TIMELINE_CLOCK_SKEW_TOLERANCE_SECONDS)
+        if earliest_supp is not None and inc_start is not None and earliest_supp > (inc_start + tolerance):
+            timeline_issues.append(
+                f"Earliest supporting evidence ({earliest_supp.isoformat()}) occurred after "
+                f"incident started_at ({inc_start.isoformat()})."
+            )
+        if earliest_supp is not None and inc_end is not None and earliest_supp > (inc_end + tolerance):
+            timeline_issues.append(
+                f"Supporting evidence ({earliest_supp.isoformat()}) occurred after "
+                f"incident ended_at ({inc_end.isoformat()})."
+            )
+
+        validation_results[hid] = {
+            "hypothesis_id": hid,
+            "referenced_ids": referenced_ids,
+            "valid_ids": valid_ids,
+            "missing_ids": missing_ids,
+            "id_valid": len(missing_ids) == 0,
+            "timeline_issues": timeline_issues,
+            "timestamp_valid": len(timeline_issues) == 0,
+            "has_timeline_issue": len(timeline_issues) > 0,
+            "earliest_supporting_time": earliest_supp.isoformat() if earliest_supp else None,
+            "latest_supporting_time": latest_supp.isoformat() if latest_supp else None,
+            "incident_started_at": inc_start.isoformat() if inc_start else None,
+            "incident_ended_at": inc_end.isoformat() if inc_end else None,
+        }
+
+    return {
+        "validation_results": validation_results,
+        "errors": errors,
+        "api_limit_warnings": warnings,
+    }

@@ -1,5 +1,6 @@
-"""Unit tests for Contradiction Agent Nodes 1 and 2 (mocked DB, Groq, and RAG)."""
+"""Unit tests for Contradiction Agent Nodes 1, 2, and 3 (mocked DB, Groq, and RAG)."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import UUID
 
@@ -574,3 +575,193 @@ def test_subgraph_runs_node1_then_node2_and_stops_on_node1_failure(monkeypatch):
 
     assert failed_result["status"] == "FAILED"
     rag_spy.assert_not_called()
+
+
+def test_node3_validates_ids_and_timestamps_against_db_and_flags_issues(monkeypatch):
+    ev_pre = "aaaaaaaa-0000-0000-0000-000000000001"
+    ev_during = "aaaaaaaa-0000-0000-0000-000000000002"
+    ev_post = "aaaaaaaa-0000-0000-0000-000000000003"
+    ev_fake = "ffffffff-0000-0000-0000-000000000999"
+
+    inc_res = MagicMock()
+    inc_res.scalar_one_or_none.return_value = SimpleNamespace(
+        started_at="2026-10-24T14:12:41Z",
+        ended_at="2026-10-24T14:50:00Z",
+    )
+    item_res = MagicMock()
+    item_res.all.return_value = [
+        (UUID(ev_pre), "2026-10-24T14:09:40Z"),
+        (UUID(ev_during), "2026-10-24T14:12:41Z"),
+        (UUID(ev_post), "2026-10-24T14:40:15Z"),
+    ]
+    chunk_res = MagicMock()
+    chunk_res.all.return_value = []
+
+    mock_session = MagicMock()
+    mock_session.execute.side_effect = [inc_res, item_res, chunk_res]
+    monkeypatch.setattr(nodes, "SessionLocal", lambda: mock_session)
+
+    out = nodes.validate_ids_and_timestamps(
+        {
+            "incident_id": INCIDENT_ID,
+            "hypotheses": [
+                {
+                    "hypothesis_id": "H1",
+                    "hypothesis": "PR #1893 ConfigMap typo caused pod crashes.",
+                    "supporting_evidence": [ev_pre, {"evidence_id": ev_during}],
+                    "contradicting_evidence": [],
+                },
+                {
+                    "hypothesis_id": "H2",
+                    "hypothesis": "PR #1896 caused the outage.",
+                    "supporting_evidence": [ev_post],
+                    "contradicting_evidence": [],
+                },
+                {
+                    "hypothesis_id": "H3",
+                    "hypothesis": "External gateway error.",
+                    "supporting_evidence": [ev_fake],
+                    "contradicting_evidence": [],
+                },
+            ],
+            "retrieved_chunks": {},
+            "retrieved_evidence_ids": [ev_pre, ev_during],
+            "errors": [],
+            "api_limit_warnings": [],
+        }
+    )
+
+    mock_session.close.assert_called_once()
+    assert "status" not in out
+    vr = out["validation_results"]
+
+    assert vr["H1"]["id_valid"] is True
+    assert vr["H1"]["timestamp_valid"] is True
+    assert vr["H1"]["missing_ids"] == []
+    assert vr["H1"]["timeline_issues"] == []
+
+    assert vr["H2"]["id_valid"] is True
+    assert vr["H2"]["timestamp_valid"] is False
+    assert vr["H2"]["has_timeline_issue"] is True
+    assert "after incident started_at" in vr["H2"]["timeline_issues"][0]
+
+    assert vr["H3"]["id_valid"] is False
+    assert vr["H3"]["missing_ids"] == [ev_fake]
+
+
+def test_node3_uses_chunk_time_bounds_and_incident_window(monkeypatch):
+    mock_session = MagicMock()
+    mock_session.execute.side_effect = RuntimeError("DB offline")
+    monkeypatch.setattr(nodes, "SessionLocal", lambda: mock_session)
+
+    out = nodes.validate_ids_and_timestamps(
+        {
+            "incident_id": INCIDENT_ID,
+            "incident_window": {
+                "started_at": "2026-10-24T14:12:41Z",
+                "ended_at": "2026-10-24T14:50:00Z",
+            },
+            "hypotheses": [
+                {
+                    "hypothesis_id": "H1",
+                    "hypothesis": "ConfigMap sync before crash.",
+                    "supporting_evidence": ["ev-1"],
+                    "contradicting_evidence": [],
+                }
+            ],
+            "retrieved_chunks": {
+                "H1": [
+                    {
+                        "chunk_id": "c-1",
+                        "source_evidence_ids": ["ev-1"],
+                        "time_range": {
+                            "from": "2026-10-24T14:11:32Z",
+                            "to": "2026-10-24T14:12:00Z",
+                        },
+                    }
+                ]
+            },
+            "retrieved_evidence_ids": ["ev-1"],
+            "errors": [],
+            "api_limit_warnings": [],
+        }
+    )
+
+    vr = out["validation_results"]["H1"]
+    assert vr["id_valid"] is True
+    assert vr["timestamp_valid"] is True
+    assert vr["earliest_supporting_time"] == "2026-10-24T14:11:32+00:00"
+    assert vr["incident_started_at"] == "2026-10-24T14:12:41+00:00"
+
+
+def test_node3_fails_when_hypotheses_missing():
+    out = nodes.validate_ids_and_timestamps({"incident_id": INCIDENT_ID, "hypotheses": []})
+    assert out["status"] == "FAILED"
+    assert any("hypotheses" in e for e in out["errors"])
+
+
+def test_subgraph_runs_nodes_1_2_3_and_stops_on_node2_failure(monkeypatch):
+    _mock_db_session(monkeypatch, row=(_make_report(),))
+    _mock_env(monkeypatch, CONTRADICTION_GROQ_API_KEY="dedicated-key")
+    monkeypatch.setattr(
+        nodes,
+        "call_groq_json",
+        lambda **kwargs: {
+            "hypotheses": [
+                {
+                    "hypothesis_id": "H1",
+                    "test_questions": ["Q1"],
+                    "search_queries": ["SQ1"],
+                    "required_claims": ["C1"],
+                },
+                {
+                    "hypothesis_id": "H2",
+                    "test_questions": ["Q2"],
+                    "search_queries": ["SQ2"],
+                    "required_claims": ["C2"],
+                },
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        nodes,
+        "search_chunks",
+        lambda **kwargs: [
+            {
+                "chunk_id": "c-1",
+                "incident_id": INCIDENT_ID,
+                "content": "evidence",
+                "representation_type": "log_cluster",
+                "evidence_type": "log",
+                "service": "api",
+                "time_range": {"from": "2026-10-24T14:09:40Z", "to": "2026-10-24T14:10:00Z"},
+                "similarity_score": 0.85,
+                "source_evidence_ids": ["ev-1"],
+                "metadata": {},
+            }
+        ],
+    )
+
+    subgraph = build_contradiction_agent_subgraph()
+    result = subgraph.invoke(
+        {
+            "incident_id": INCIDENT_ID,
+            "incident_window": {"started_at": "2026-10-24T14:12:41Z"},
+            "errors": [],
+            "api_limit_warnings": [],
+        }
+    )
+
+    assert "status" not in result
+    assert set(result["validation_results"].keys()) == {"H1", "H2"}
+    assert result["validation_results"]["H1"]["id_valid"] is True
+    assert result["validation_results"]["H1"]["timestamp_valid"] is True
+    # ev-2 in H2 was not in retrieved_evidence_ids or mocked DB
+    assert result["validation_results"]["H2"]["id_valid"] is False
+    assert result["validation_results"]["H2"]["missing_ids"] == ["ev-2"]
+
+    # Node 2 total RAG failure must short-circuit Node 3.
+    monkeypatch.setattr(nodes, "search_chunks", MagicMock(side_effect=RuntimeError("RAG down")))
+    failed_result = subgraph.invoke({"incident_id": INCIDENT_ID, "errors": [], "api_limit_warnings": []})
+    assert failed_result["status"] == "FAILED"
+    assert "validation_results" not in failed_result
