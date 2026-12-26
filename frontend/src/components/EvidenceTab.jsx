@@ -17,6 +17,37 @@ import { formatDateTime, formatScore } from "../utils/format";
 
 const PAGE_LIMIT = 200;
 
+const EVIDENCE_TYPE_OPTIONS = [
+  { value: "ticket", label: "Jira Tickets" },
+  { value: "slack_message", label: "Slack Messages" },
+  { value: "application_log", label: "Application Logs" },
+  { value: "metric", label: "Metrics" },
+  { value: "deployment_log", label: "Deployment Log" },
+  { value: "generic", label: "Generic" },
+];
+
+function guessEvidenceType(filename = "") {
+  const name = filename.toLowerCase();
+  if (name.includes("jira") || name.includes("ticket")) return "ticket";
+  if (name.includes("slack")) return "slack_message";
+  if (name.includes("metric") || name.includes("datadog") || name.includes("prometheus") || name.endsWith(".csv")) {
+    return "metric";
+  }
+  if (
+    name.includes("deploy") ||
+    name.includes("git") ||
+    name.includes("pr") ||
+    name.includes("release") ||
+    name.includes("commit")
+  ) {
+    return "deployment_log";
+  }
+  if (name.includes("log") || name.includes("error") || name.includes("oom") || name.endsWith(".log") || name.endsWith(".jsonl")) {
+    return "application_log";
+  }
+  return "generic";
+}
+
 export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
   const fileInputRef = useRef(null);
   const [items, setItems] = useState([]);
@@ -71,13 +102,13 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
     setUploadResult(null);
 
     setPendingFiles((prev) => {
-      const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
+      const seen = new Set(prev.map((entry) => `${entry.file.name}:${entry.file.size}`));
       const next = [...prev];
       for (const f of incoming) {
         const key = `${f.name}:${f.size}`;
         if (!seen.has(key)) {
           seen.add(key);
-          next.push(f);
+          next.push({ file: f, fileType: guessEvidenceType(f.name) });
         }
       }
       return next;
@@ -88,10 +119,21 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
     }
   };
 
+  const handlePendingFileTypeChange = (targetFile, nextType) => {
+    setPendingFiles((prev) =>
+      prev.map((entry) =>
+        entry.file.name === targetFile.name && entry.file.size === targetFile.size
+          ? { ...entry, fileType: nextType }
+          : entry
+      )
+    );
+  };
+
   const handleRemovePendingFile = (targetFile) => {
     setPendingFiles((prev) =>
       prev.filter(
-        (f) => !(f.name === targetFile.name && f.size === targetFile.size)
+        (entry) =>
+          !(entry.file.name === targetFile.name && entry.file.size === targetFile.size)
       )
     );
   };
@@ -104,7 +146,14 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
     setUploadResult(null);
 
     try {
-      const res = await uploadEvidence(incidentId, pendingFiles, { deduplicate });
+      const res = await uploadEvidence(
+        incidentId,
+        pendingFiles.map((entry) => entry.file),
+        {
+          deduplicate,
+          evidenceTypes: pendingFiles.map((entry) => entry.fileType),
+        }
+      );
       const added = res.inserted_count ?? 0;
       const skipped = res.skipped_count ?? 0;
       setUploadResult(
@@ -251,28 +300,50 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
         </div>
 
         {pendingFiles.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {pendingFiles.map((file) => (
-                <span
+          <div className="mt-3 pt-3 border-t border-border space-y-3">
+            <div className="space-y-2">
+              {pendingFiles.map(({ file, fileType }) => (
+                <div
                   key={`${file.name}:${file.size}`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-bg border border-border text-[12px] font-mono text-ink"
+                  className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] bg-bg border border-border"
                 >
-                  <span>{file.name}</span>
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => handleRemovePendingFile(file)}
-                    aria-label={`Remove ${file.name}`}
-                    className="text-muted hover:text-danger cursor-pointer"
-                  >
-                    <X size={13} />
-                  </button>
-                </span>
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-mono text-ink min-w-0 truncate">
+                    <FileText size={13} className="text-accent shrink-0" />
+                    <span className="truncate">{file.name}</span>
+                  </span>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      aria-label={`File type for ${file.name}`}
+                      disabled={uploading}
+                      value={fileType}
+                      onChange={(e) =>
+                        handlePendingFileTypeChange(file, e.target.value)
+                      }
+                      className="px-2 py-1 text-[12px] text-ink bg-surface border border-border-strong rounded-[4px] focus:outline-none focus:border-accent disabled:opacity-60 cursor-pointer"
+                    >
+                      {EVIDENCE_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => handleRemovePendingFile(file)}
+                      aria-label={`Remove ${file.name}`}
+                      className="p-0.5 text-muted hover:text-danger cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 disabled={uploading}
