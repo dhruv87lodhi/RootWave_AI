@@ -166,11 +166,16 @@ export async function listEvidence(incidentId, { limit = 100, offset = 0 } = {})
 export async function uploadEvidence(
   incidentId,
   files,
-  { deduplicate = true } = {}
+  { deduplicate = true, evidenceTypes = null } = {}
 ) {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
+  }
+  if (Array.isArray(evidenceTypes) && evidenceTypes.length === files.length) {
+    for (const fileType of evidenceTypes) {
+      formData.append("evidence_types", fileType || "generic");
+    }
   }
   const params = new URLSearchParams({
     deduplicate: deduplicate ? "true" : "false",
