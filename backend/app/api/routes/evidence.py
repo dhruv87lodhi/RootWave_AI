@@ -1,13 +1,14 @@
 import csv
 import io
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     HTTPException,
     Query,
     UploadFile,
@@ -21,7 +22,10 @@ from app.schemas.evidence import (
     EvidenceBatchResponse,
     EvidenceResponse,
 )
-from app.services.evidence_normalizer import normalize_evidence_dict
+from app.services.evidence_normalizer import (
+    EVIDENCE_CATEGORIES,
+    normalize_evidence_by_type,
+)
 
 router = APIRouter(prefix="/incidents", tags=["Evidence"])
 
@@ -30,12 +34,19 @@ router = APIRouter(prefix="/incidents", tags=["Evidence"])
     "/{incident_id}/evidence",
     response_model=EvidenceBatchResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Upload one or multiple evidence files for an incident (JSON, JSONL, or text logs)",
+    summary="Upload one or multiple evidence files for an incident (JSON, JSONL, CSV, or text logs)",
 )
 async def upload_evidence(
     incident_id: UUID,
     files: List[UploadFile] = File(
-        ..., description="One or more evidence files (JSON, JSONL, or text)"
+        ..., description="One or more evidence files (JSON, JSONL, CSV, or text)"
+    ),
+    evidence_types: Optional[List[str]] = Form(
+        default=None,
+        description=(
+            "Optional per-file category matching the order of `files`: "
+            + ", ".join(EVIDENCE_CATEGORIES)
+        ),
     ),
     deduplicate: bool = Query(
         default=True,
@@ -50,9 +61,36 @@ async def upload_evidence(
             detail=f"Cannot associate evidence: Incident '{incident_id}' not found",
         )
 
-    parsed_raw_records: List[Dict[str, Any]] = []
+    if evidence_types is not None:
+        if len(evidence_types) != len(files):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"evidence_types count ({len(evidence_types)}) must match "
+                    f"files count ({len(files)})"
+                ),
+            )
+        file_types: List[Optional[str]] = []
+        for raw_type in evidence_types:
+            cleaned = (raw_type or "").strip().lower()
+            if not cleaned:
+                file_types.append(None)
+            elif cleaned not in EVIDENCE_CATEGORIES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"Unsupported evidence file type '{raw_type}'. "
+                        f"Allowed values: {', '.join(EVIDENCE_CATEGORIES)}"
+                    ),
+                )
+            else:
+                file_types.append(cleaned)
+    else:
+        file_types = [None] * len(files)
 
-    for file in files:
+    parsed_records: List[Tuple[Dict[str, Any], Optional[str]]] = []
+
+    for file, file_type in zip(files, file_types):
         raw_bytes = await file.read()
         filename = file.filename or "uploaded_file"
         text_content = raw_bytes.decode("utf-8", errors="replace").strip()
@@ -73,9 +111,9 @@ async def upload_evidence(
                     }
                     if any(row_dict.values()):
                         row_dict.setdefault("source_name", filename)
-                        csv_records.append(row_dict)
+                        csv_records.append((row_dict, file_type))
                 if csv_records:
-                    parsed_raw_records.extend(csv_records)
+                    parsed_records.extend(csv_records)
                     continue
             except Exception:
                 pass
@@ -87,20 +125,20 @@ async def upload_evidence(
                 for item in parsed:
                     if isinstance(item, dict):
                         item.setdefault("source_name", filename)
-                        parsed_raw_records.append(item)
+                        parsed_records.append((item, file_type))
                     else:
-                        parsed_raw_records.append({
+                        parsed_records.append(({
                             "excerpt": str(item),
                             "source_name": filename,
-                        })
+                        }, file_type))
             elif isinstance(parsed, dict):
                 parsed.setdefault("source_name", filename)
-                parsed_raw_records.append(parsed)
+                parsed_records.append((parsed, file_type))
             continue
         except json.JSONDecodeError:
             pass
 
-        # 2. Try JSON Lines (JSONL)
+        # 3. Try JSON Lines (JSONL)
         lines = text_content.splitlines()
         is_jsonl = False
         jsonl_records = []
@@ -112,35 +150,37 @@ async def upload_evidence(
                 item = json.loads(line_str)
                 if isinstance(item, dict):
                     item.setdefault("source_name", filename)
-                    jsonl_records.append(item)
+                    jsonl_records.append((item, file_type))
                 else:
-                    jsonl_records.append({
+                    jsonl_records.append(({
                         "excerpt": str(item),
                         "source_name": filename,
-                    })
+                    }, file_type))
                 is_jsonl = True
             except json.JSONDecodeError:
                 is_jsonl = False
                 break
 
         if is_jsonl and jsonl_records:
-            parsed_raw_records.extend(jsonl_records)
+            parsed_records.extend(jsonl_records)
             continue
 
-        # 3. Fallback: treat as raw text log lines
+        # 4. Fallback: treat as raw text log lines
         for line in lines:
             line_str = line.strip()
             if line_str:
-                parsed_raw_records.append({
-                    "evidence_type": "application_log",
+                raw_entry: Dict[str, Any] = {
                     "excerpt": line_str,
                     "source_name": filename,
                     "payload": {"raw_line": line_str},
-                })
+                }
+                if file_type is None:
+                    raw_entry["evidence_type"] = "application_log"
+                parsed_records.append((raw_entry, file_type))
 
     normalized_items = [
-        normalize_evidence_dict(item, incident_id=incident_id)
-        for item in parsed_raw_records
+        normalize_evidence_by_type(item, file_type=file_type, incident_id=incident_id)
+        for item, file_type in parsed_records
     ]
 
     inserted, skipped = repositories.create_evidence_batch(
