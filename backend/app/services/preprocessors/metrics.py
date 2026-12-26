@@ -14,6 +14,23 @@ from statistics import mean, stdev
 from typing import Any, Dict, List, Optional
 
 
+MAX_SAMPLE_SOURCE_IDS = 15
+
+
+def _sample_source_ids(source_ids: List[str], max_items: int = MAX_SAMPLE_SOURCE_IDS) -> List[str]:
+    """Return representative sample IDs (first, middle, last) when volume exceeds max_items."""
+    if len(source_ids) <= max_items:
+        return source_ids
+    third = max_items // 3
+    mid_start = max(0, (len(source_ids) - third) // 2)
+    sampled = (
+        source_ids[:third]
+        + source_ids[mid_start : mid_start + third]
+        + source_ids[-third:]
+    )
+    return list(dict.fromkeys(sampled))
+
+
 def parse_timestamp(timestamp: Optional[str]) -> datetime:
     """Parses timestamp into UTC datetime, using max datetime for missing values."""
     if timestamp is None:
@@ -51,6 +68,12 @@ def organize_metrics(valid_records: List[Dict[str, Any]]) -> Dict[tuple, List[Di
             value = metadata.get("val")
         if value is None and metric_name in metadata:
             value = metadata.get(metric_name)
+
+        if isinstance(value, str):
+            try:
+                value = float(value.strip())
+            except ValueError:
+                pass
 
         # Check numeric validity
         if (
@@ -303,13 +326,14 @@ def generate_metric_output(
                 f"was detected in {service_name}."
             )
 
+        sampled_ids = _sample_source_ids(source_ids)
         output_record = {
             "incident_id": finding["incident_id"],
             "evidence_type": "metric",
             "source_type": "metrics",
             "representation_type": "metric_anomaly",
             "content": summary,
-            "source_ids": source_ids,
+            "source_ids": sampled_ids,
             "timestamp": finding["timestamp"],
             "time_range": {
                 "start": start_time,
@@ -320,6 +344,7 @@ def generate_metric_output(
                 "metric_name": metric_name,
                 "detection_methods": finding["methods"],
                 "detection_types": detection_types,
+                "total_source_count": len(source_ids),
             },
         }
         final_output.append(output_record)
@@ -382,7 +407,7 @@ def preprocess_metrics(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                     "source_type": "metrics",
                     "representation_type": "metric_anomaly",
                     "content": summary,
-                    "source_ids": s_ids,
+                    "source_ids": _sample_source_ids(s_ids),
                     "timestamp": obs[0].get("timestamp"),
                     "time_range": (
                         {

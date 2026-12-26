@@ -8,7 +8,7 @@ export default function IdPill({ id, short = true }) {
   return (
     <span
       title={full}
-      className="inline-block font-mono text-[11px] leading-4 px-1.5 py-0.5 rounded-[4px] bg-neutral-bg text-neutral border border-border align-middle"
+      className="inline-block font-mono text-[11px] leading-4 px-2 py-0.5 rounded-[6px] bg-surface-2 text-text border border-border align-middle"
     >
       {label}
     </span>

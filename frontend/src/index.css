@@ -1,8 +1,17 @@
 @import "tailwindcss";
 
 @theme {
+  --color-sidebar: var(--rw-sidebar);
+  --color-sidebar-hover: var(--rw-sidebar-hover);
+  --color-sidebar-active: var(--rw-sidebar-active);
+  --color-sidebar-border: var(--rw-sidebar-border);
+  --color-sidebar-text: var(--rw-sidebar-text);
+  --color-sidebar-muted: var(--rw-sidebar-muted);
+
   --color-bg: var(--rw-bg);
+  --color-bg-elevated: var(--rw-bg-elevated);
   --color-surface: var(--rw-surface);
+  --color-surface-2: var(--rw-surface-2);
   --color-surface-muted: var(--rw-surface-muted);
   --color-border: var(--rw-border);
   --color-border-strong: var(--rw-border-strong);
@@ -10,8 +19,12 @@
   --color-ink: var(--rw-ink);
   --color-muted: var(--rw-muted);
   --color-accent: var(--rw-accent);
+  --color-accent-bright: var(--rw-accent-bright);
+  --color-accent-glow: var(--rw-accent-glow);
   --color-accent-hover: var(--rw-accent-hover);
   --color-accent-contrast: var(--rw-accent-contrast);
+  --color-accent-soft: var(--rw-accent-soft);
+  --color-accent-border: var(--rw-accent-border);
   --color-success: var(--rw-success);
   --color-success-bg: var(--rw-success-bg);
   --color-success-border: var(--rw-success-border);
@@ -23,6 +36,7 @@
   --color-danger-border: var(--rw-danger-border);
   --color-neutral: var(--rw-neutral);
   --color-neutral-bg: var(--rw-neutral-bg);
+  --font-display: var(--rw-font-display);
   --font-serif: var(--rw-font-serif);
   --font-sans: var(--rw-font-sans);
   --font-mono: var(--rw-font-mono);

@@ -2,25 +2,26 @@
 
 This document defines the visual and engineering standards for RootWave.
 
-## 1. Visual Direction ("Ink and Paper")
-- **Theme**: Light ink-and-paper palette defined once in `src/theme.css` (`--rw-*`) and mapped to Tailwind color tokens in `src/index.css`. No hard-coded hex colors inside components.
-- **No decorative styling**: No gradients, box shadows (`box-shadow: none`), glow, blur, emojis, or decorative animations.
-- **Typography**:
-  - System serif (`--rw-font-serif` / `.rw-serif`) on landing headings, the `RootWave` top-bar logo, and dashboard page `<h1>` titles. No web font imports.
-  - System sans-serif (`--rw-font-sans`) on tables, forms, tabs, buttons, and body text.
-  - System monospace (`--rw-font-mono`) on IDs, hashes, JSON, and timestamps.
-- **Geometry**:
-  - `1px` borders (`--rw-border`), `4px–6px` radius on controls, `8px` radius on panels.
-  - Icons: `lucide-react` at `16px`.
-- **Status chips**:
-  - Danger (`--rw-danger`, `--rw-danger-bg`): `SEV1`, `BLOCKED`, `failed`, errors
-  - Warning (`--rw-warning`, `--rw-warning-bg`): `SEV2`, `PARTIALLY_READY`, `INVESTIGATING`, `Running`
-  - Success (`--rw-success`, `--rw-success-bg`): `READY`, `Completed`, `Done`, `RESOLVED`
-  - Neutral (`--rw-neutral`, `--rw-neutral-bg`): `SEV3`, `SEV4`, `UNKNOWN`, `OPEN`, `CLOSED`, `Planned`, `Not yet implemented`
+## 1. Visual Direction
+- **Marketing Landing (`/`)**: Dark navy and electric-blue aesthetic (`#0B1224`, `#111B33`, `#416DFF`) inspired by technical SaaS observability landing pages.
+- **Internal Application**: Light workspace theme with a persistent dark navy sidebar:
+  - Sidebar: `#111B33` (`--rw-sidebar`)
+  - Main background: `#F4F6FA` (`--rw-bg`)
+  - Cards: `#FFFFFF` (`--rw-surface`)
+  - Headings / primary text: `#17243B` (`--rw-ink`)
+  - Secondary text: `#64748B` (`--rw-muted`)
+  - Borders: `#E5EAF2` (`--rw-border`)
+  - Primary blue: `#416DFF` (`--rw-accent`)
+  - Teal success: `#168A70` (`--rw-success`)
+  - Amber warning: `#D99A36` (`--rw-warning`)
+  - Red critical/error: `#D94B4B` (`--rw-danger`)
+- **Typography**: Inter / system sans-serif UI (`--rw-font-sans`) with system monospace (`--rw-font-mono`) for IDs, timestamps, service names, and JSON payloads.
+- **Icons**: `lucide-react`.
 
 ## 2. Data Integrity & API Contract
-- Show only data actually returned by the backend API (`http://localhost:8000` by default via `src/config.js`, overridable with `VITE_API_BASE_URL`). Never invent counts, durations, timestamps, or investigation results.
+- Show only data actually returned by the backend API (`http://localhost:8000` via Vite proxy or `VITE_API_BASE_URL` in `src/config.js`). Never fabricate metrics, evidence, or findings.
+- Clearly mark unfinished capabilities (`Hypothesis Generation & Execution`, `Validation & Contradiction Checks`, `Reports` export, live API connectors, `Settings` workspace config) as `In Development` or `Coming Soon`.
 - Single HTTP client (`src/api/client.js`) with `credentials: "omit"`.
-- `POST /api/incidents/{id}/investigate` has no short client timeout so long-running LLM workflows can complete; errors log to `console.error` and display HTTP status plus response body text.
+- `POST /api/incidents/{id}/investigate` has no short client timeout so long-running workflows can complete; errors log to `console.error` and display HTTP status plus response body text.
 - `POST /api/incidents` never sends `status`.
 - `reliability_score` from evidence endpoints is parsed from string to number.

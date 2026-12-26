@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
@@ -20,10 +19,10 @@ import {
 import { formatDateTime } from "../utils/format";
 
 const TABS = [
-  { id: "overview", label: "Overview" },
+  { id: "overview", label: "Incident Summary" },
   { id: "evidence", label: "Evidence" },
-  { id: "pipeline", label: "Investigation Pipeline" },
-  { id: "state", label: "Investigation State" },
+  { id: "pipeline", label: "Investigation Progress" },
+  { id: "state", label: "Findings" },
 ];
 
 export default function IncidentDetailPage() {
@@ -82,10 +81,10 @@ export default function IncidentDetailPage() {
       <div className="space-y-4">
         <Link
           to="/incidents"
-          className="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-ink"
+          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-ink transition-colors"
         >
-          <ArrowLeft size={16} />
-          <span>Back to incidents</span>
+          <ArrowLeft size={15} />
+          <span>Back to Investigations</span>
         </Link>
         <LoadingState message="Loading incident details..." />
       </div>
@@ -97,10 +96,10 @@ export default function IncidentDetailPage() {
       <div className="space-y-4">
         <Link
           to="/incidents"
-          className="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-ink"
+          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-ink transition-colors"
         >
-          <ArrowLeft size={16} />
-          <span>Back to incidents</span>
+          <ArrowLeft size={15} />
+          <span>Back to Investigations</span>
         </Link>
         {error ? (
           <ErrorBanner error={error} onRetry={loadIncident} />
@@ -115,41 +114,41 @@ export default function IncidentDetailPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div>
         <Link
           to="/incidents"
-          className="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-ink"
+          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-ink transition-colors"
         >
-          <ArrowLeft size={16} />
-          <span>All Incidents</span>
+          <ArrowLeft size={15} />
+          <span>All Investigations</span>
         </Link>
 
-        <div className="mt-2 bg-surface border border-border rounded-[8px] p-4 space-y-2.5">
+        <div className="mt-2.5 rw-card rounded-[14px] p-5 space-y-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <IdPill id={incident.incident_id} />
-            <h1 className="rw-serif text-[20px] font-normal text-ink tracking-tight">
+            <h1 className="rw-display text-[20px] font-semibold text-ink tracking-tight">
               {incident.title}
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-muted">
-            <div className="inline-flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-muted">
+            <div className="inline-flex items-center gap-2">
               <span>Severity</span>
               <SeverityBadge severity={incident.severity} />
             </div>
-            <div className="inline-flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-2">
               <span>Status</span>
               <IncidentStatusBadge status={incident.status} />
             </div>
             <div>
               <span>Affected Service </span>
-              <span className="font-mono text-ink">
+              <span className="font-mono text-ink font-medium">
                 {incident.affected_service || "—"}
               </span>
             </div>
             <div>
-              <span>Started At </span>
+              <span>Started </span>
               <span className="font-mono text-ink">
                 {formatDateTime(incident.started_at)}
               </span>
@@ -158,7 +157,8 @@ export default function IncidentDetailPage() {
         </div>
       </div>
 
-      <div className="border-b border-border flex items-center gap-5">
+      {/* Tabs */}
+      <div className="border-b border-border flex items-center gap-6 overflow-x-auto">
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -166,9 +166,9 @@ export default function IncidentDetailPage() {
               key={tab.id}
               type="button"
               onClick={() => setTab(tab.id)}
-              className={`pb-2 text-[13px] font-medium border-b-2 -mb-px cursor-pointer ${
+              className={`pb-3 text-[13.5px] font-medium border-b-2 -mb-px whitespace-nowrap cursor-pointer transition-colors ${
                 isActive
-                  ? "border-accent text-ink"
+                  ? "border-accent text-accent font-semibold"
                   : "border-transparent text-muted hover:text-ink"
               }`}
             >

@@ -85,10 +85,9 @@ HYBRID PLANNING REQUIREMENTS
 4. Every task must have a distinct objective and investigation question.
 5. Avoid duplicate or overlapping investigation tasks.
 6. Generate only useful tasks supported by the supplied incident context.
-7. Do not restrict the plan to three tasks.
-8. The execution system supports at most {max_concurrent}
-   concurrent Hypothesis Agents. This is an execution constraint,
-   not a task-generation limit.
+7. Generate between 1 and {max_concurrent} high-impact, non-overlapping tasks
+   that cover the key investigation angles in a single parallel batch.
+8. Do not exceed {max_concurrent} tasks.
 9. The shared investigation token budget is {token_budget}.
    Do not allocate tokens to individual tasks.
 10. Define useful retrieval boundaries for each task:

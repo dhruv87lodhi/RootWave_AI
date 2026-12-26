@@ -1,4 +1,6 @@
 # NODE 1 receive_incident
+from app.workflow.state import RESET_SENTINEL
+
 
 def receive_incident (state:dict)-> dict:
     incident=state.get("incident")
@@ -23,6 +25,21 @@ def receive_incident (state:dict)-> dict:
         "incident_id":incident_id,
         "incident":incident,
         "evidences":existing_evidences if isinstance(existing_evidences, list) else [],
+        "chunks_count": 0,
+        "completed_at": None,
+        "context_summary": None,
+        "orchestrator_plan": None,
+        "orchestration_status": None,
+        "orchestration_error": None,
+        "pending_tasks": [],
+        "running_tasks": [],
+        "completed_tasks": [],
+        "failed_tasks": [],
+        "current_batch": 0,
+        "aggregation_status": None,
+        "aggregation_error": None,
+        "hypothesis_findings": [RESET_SENTINEL],
+        "api_limit_warnings": [RESET_SENTINEL],
         "status":"received",
         "errors":[]
     }
@@ -170,6 +187,7 @@ def mark_ready(state: dict)->dict:
 
 # NODE 5: Generate Context Summary (independent of RAG / chunks)
 from app.context_summary import run_context_summary_from_state
+from app.services.groq_client import format_rate_limit_notice, is_rate_limit_error
 
 
 def generate_context_summary(state: dict) -> dict:
@@ -199,19 +217,28 @@ def generate_context_summary(state: dict) -> dict:
             evidences=evidences if isinstance(evidences, list) else [],
         )
     except Exception as exc:
-        return {
+        err_str = str(exc)
+        out: dict = {
             "status": "failed",
-            "errors": [f"Context summary generation failed: {exc}"],
+            "errors": [f"Context summary generation failed: {err_str}"],
         }
+        if is_rate_limit_error(err_str):
+            out["api_limit_warnings"] = [format_rate_limit_notice("Context Summary", err_str)]
+        return out
 
     summary_constraints = summary.get("investigation_constraints", {})
     token_budget = int(summary_constraints.get("token_budget", 10000))
+    quality_warnings = (summary.get("readiness_verdict") or {}).get("quality_warnings") or []
+    limit_warnings = [str(w) for w in quality_warnings if is_rate_limit_error(w)]
 
-    return {
+    result: dict = {
         "context_summary": summary,
         "remaining_token_budget": token_budget,
         "errors": [],
     }
+    if limit_warnings:
+        result["api_limit_warnings"] = limit_warnings
+    return result
 
 
 # NODE 6: Orchestrate Tasks (consumes ONLY context_summary; never retrieves RAG chunks)
@@ -262,10 +289,11 @@ def orchestrate_tasks(state: dict) -> dict:
             "remaining_token_budget": token_budget,
         }
     except OrchestratorError as exc:
-        return {
+        err_str = str(exc)
+        out: dict = {
             "orchestrator_plan": None,
             "orchestration_status": "FAILED",
-            "orchestration_error": str(exc),
+            "orchestration_error": err_str,
             "pending_tasks": [],
             "running_tasks": [],
             "completed_tasks": [],
@@ -273,6 +301,9 @@ def orchestrate_tasks(state: dict) -> dict:
             "current_batch": 0,
             "remaining_token_budget": token_budget,
         }
+        if is_rate_limit_error(err_str):
+            out["api_limit_warnings"] = [format_rate_limit_notice("Orchestrator", err_str)]
+        return out
 
     pending = [dict(task, status="PENDING") for task in plan.get("tasks", [])]
     return {
@@ -330,26 +361,27 @@ def route_batch_to_agents(state: dict):
     ]
 
 
-# NODE 8: Hypothesis Agent Execution Slot (placeholder until Hypothesis Agents are implemented)
+# NODE 8: Hypothesis Agent Execution Slot (5-step reusable LangGraph worker subgraph)
+from app.workflow.hypothesis_agent import run_hypothesis_agent_task
+
+
 def hypothesis_agent_execution(agent_input: dict) -> dict:
     """Executes one assigned task slot with ONLY `incident_context` and `task`."""
     incident_context = agent_input.get("incident_context") or {}
     task = agent_input.get("task") or {}
-    role_info = task.get("agent_role")
-    task_info = task.get("task")
+    res = run_hypothesis_agent_task(incident_context=incident_context, task=task)
 
-    return {
-        "hypothesis_findings": [
-            {
-                "task_id": task.get("task_id"),
-                "role_name": role_info.get("role_name") if isinstance(role_info, dict) else task.get("role_name"),
-                "task_title": task_info.get("title") if isinstance(task_info, dict) else task.get("task_title"),
-                "incident_id": incident_context.get("incident_id"),
-                "status": "COMPLETED",
-                "summary": "Task dispatched to hypothesis execution slot (Hypothesis Agent implementation pending).",
-            }
-        ]
-    }
+    limit_warnings = []
+    for finding in res.get("hypothesis_findings") or []:
+        if isinstance(finding, dict) and finding.get("status") == "FAILED":
+            err_text = "; ".join(str(e) for e in (finding.get("errors") or []))
+            if is_rate_limit_error(err_text):
+                task_label = finding.get("task_id") or "Hypothesis Agent"
+                limit_warnings.append(format_rate_limit_notice(task_label, err_text))
+
+    if limit_warnings:
+        res["api_limit_warnings"] = limit_warnings
+    return res
 
 
 # NODE 9: Merge Findings & Transition Batch Task Statuses

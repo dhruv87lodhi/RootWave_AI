@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -169,7 +168,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
   }, [groupedFiles, selectedFile]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -177,12 +176,12 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        className={`bg-surface border border-dashed rounded-[8px] p-4 ${
-          dragging ? "border-accent bg-surface-muted" : "border-border-strong"
+        className={`rw-card border-dashed rounded-[14px] p-5 transition-colors ${
+          dragging ? "border-accent bg-accent-soft/50" : "border-border-strong"
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
             <button
               type="button"
               disabled={uploading || pendingFiles.length === 0}
@@ -192,10 +191,10 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
                   ? `Upload ${pendingFiles.length} selected file(s)`
                   : "Select files first to upload"
               }
-              className={`p-2 rounded-[4px] border transition-colors ${
+              className={`p-2.5 rounded-[9px] border transition-colors ${
                 pendingFiles.length > 0 && !uploading
-                  ? "bg-accent border-accent text-accent-contrast hover:bg-accent-hover cursor-pointer"
-                  : "bg-bg border-border text-accent opacity-70 cursor-default"
+                  ? "bg-accent border-accent text-white hover:bg-accent-hover cursor-pointer"
+                  : "bg-surface-muted border-border text-accent opacity-75 cursor-default"
               }`}
             >
               {uploading ? (
@@ -205,14 +204,14 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
               )}
             </button>
             <div>
-              <div className="text-[13px] font-medium text-ink">
+              <div className="text-[13.5px] font-semibold text-ink">
                 {uploading
                   ? "Uploading evidence files..."
                   : pendingFiles.length > 0
                     ? `${pendingFiles.length} ${
                         pendingFiles.length === 1 ? "file" : "files"
                       } ready to upload`
-                    : "Drop files here or select files to upload"}
+                    : "Drop evidence files here or select files to upload"}
               </div>
               <div className="text-[12px] text-muted">
                 Supported formats: .json, .jsonl, .csv, .log, and .txt
@@ -221,7 +220,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
           </div>
 
           <div className="flex items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 text-[12px] text-muted cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-[12.5px] text-text cursor-pointer">
               <input
                 type="checkbox"
                 checked={deduplicate}
@@ -243,7 +242,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="px-3 py-1.5 text-[13px] font-medium text-ink bg-surface border border-border-strong hover:bg-neutral-bg rounded-[5px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+              className="px-3.5 py-2 text-[13px] font-medium text-ink bg-surface border border-border-strong hover:border-accent rounded-[9px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
               Select Files
             </button>
@@ -251,12 +250,12 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
         </div>
 
         {pendingFiles.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-4 pt-4 border-t border-border flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               {pendingFiles.map((file) => (
                 <span
                   key={`${file.name}:${file.size}`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-bg border border-border text-[12px] font-mono text-ink"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-surface-muted border border-border text-[12px] font-mono text-ink"
                 >
                   <span>{file.name}</span>
                   <button
@@ -277,7 +276,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
                 type="button"
                 disabled={uploading}
                 onClick={() => setPendingFiles([])}
-                className="px-2.5 py-1.5 text-[12px] font-medium text-muted hover:text-ink cursor-pointer"
+                className="px-3 py-1.5 text-[12.5px] font-medium text-muted hover:text-ink cursor-pointer"
               >
                 Clear
               </button>
@@ -285,7 +284,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
                 type="button"
                 disabled={uploading}
                 onClick={handleUploadPending}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium text-accent-contrast bg-accent hover:bg-accent-hover rounded-[5px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-semibold text-white bg-accent hover:bg-accent-hover rounded-[9px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {uploading ? (
                   <Loader2 size={14} className="animate-spin" />
@@ -299,7 +298,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
         )}
 
         {uploadResult && (
-          <div className="mt-3 pt-2.5 border-t border-border text-[12px] font-medium text-success">
+          <div className="mt-3 pt-3 border-t border-border text-[12.5px] font-medium text-success">
             {uploadResult}
           </div>
         )}
@@ -315,13 +314,17 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
       ) : items.length === 0 && !error ? (
         <EmptyState
           title="No Evidence Added"
-          description="Upload log or telemetry files above to attach supporting evidence to this incident."
+          description="Upload log, metric, Jira, or Slack files above to attach supporting evidence to this incident."
         />
       ) : !activeFileGroup ? (
-        <div className="bg-surface border border-border rounded-[8px] overflow-hidden">
-          <div className="px-3 py-2 border-b border-border bg-surface-muted flex items-center justify-between text-[12px] font-medium text-muted">
-            <span>Uploaded Evidence Files ({groupedFiles.length})</span>
-            <span>Click a file to view normalized records</span>
+        <div className="rw-card rounded-[14px] overflow-hidden">
+          <div className="px-4 py-3 border-b border-border bg-surface-muted flex items-center justify-between text-[12px]">
+            <span className="text-ink font-semibold">
+              Uploaded Evidence Sources ({groupedFiles.length})
+            </span>
+            <span className="text-muted">
+              Click a file to inspect individual evidence records & IDs
+            </span>
           </div>
           <div className="divide-y divide-border">
             {groupedFiles.map((fileGroup) => (
@@ -329,14 +332,14 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
                 key={fileGroup.fileName}
                 type="button"
                 onClick={() => setSelectedFile(fileGroup.fileName)}
-                className="w-full text-left px-4 py-3 hover:bg-bg flex items-center justify-between gap-4 cursor-pointer transition-colors"
+                className="w-full text-left px-4 py-3.5 hover:bg-accent-soft/45 flex items-center justify-between gap-4 cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="p-2 rounded-[4px] bg-bg border border-border text-accent shrink-0">
+                  <div className="p-2 rounded-[9px] bg-accent-soft border border-accent-border text-accent shrink-0">
                     <FileText size={16} />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[13px] font-medium text-ink truncate">
+                    <div className="text-[13.5px] font-semibold text-ink truncate">
                       {fileGroup.fileName}
                     </div>
                     <div className="text-[12px] text-muted font-mono truncate">
@@ -346,7 +349,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
                 </div>
 
                 <div className="flex items-center gap-4 shrink-0 text-[12px]">
-                  <span className="px-2 py-0.5 rounded-[4px] bg-surface-muted border border-border font-mono text-ink">
+                  <span className="px-2.5 py-0.5 rounded-[6px] bg-surface-2 border border-border font-mono text-ink">
                     {fileGroup.records.length}{" "}
                     {fileGroup.records.length === 1 ? "record" : "records"}
                   </span>
@@ -360,7 +363,7 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
           </div>
 
           {(hasPrev || hasNext) && (
-            <div className="flex items-center justify-between px-3 py-2 border-t border-border bg-surface-muted text-[12px] text-muted">
+            <div className="flex items-center justify-between px-4 py-2.5 border-t border-border bg-surface-muted text-[12px] text-muted">
               <span>
                 Showing {items.length} items{offset > 0 ? ` (offset ${offset})` : ""}
               </span>
@@ -369,37 +372,37 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
                   type="button"
                   disabled={!hasPrev}
                   onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_LIMIT))}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-surface border border-border text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:bg-neutral-bg cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-surface border border-border text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-border-strong cursor-pointer"
                 >
-                  <ChevronLeft size={16} />
+                  <ChevronLeft size={15} />
                   <span>Previous</span>
                 </button>
                 <button
                   type="button"
                   disabled={!hasNext}
                   onClick={() => setOffset((prev) => prev + PAGE_LIMIT)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-surface border border-border text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:bg-neutral-bg cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-surface border border-border text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-border-strong cursor-pointer"
                 >
                   <span>Next</span>
-                  <ChevronRight size={16} />
+                  <ChevronRight size={15} />
                 </button>
               </div>
             </div>
           )}
         </div>
       ) : (
-        <div className="bg-surface border border-border rounded-[8px] overflow-hidden">
-          <div className="px-3 py-2.5 border-b border-border bg-surface-muted flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+        <div className="rw-card rounded-[14px] overflow-hidden">
+          <div className="px-4 py-3 border-b border-border bg-surface-muted flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setSelectedFile(null)}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[12px] font-medium rounded-[4px] bg-surface border border-border text-ink hover:bg-neutral-bg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium rounded-[8px] bg-surface border border-border text-ink hover:border-border-strong cursor-pointer transition-colors"
               >
                 <ArrowLeft size={14} />
-                <span>Back to Files</span>
+                <span>Back to Sources</span>
               </button>
-              <span className="text-[13px] font-medium text-ink truncate">
+              <span className="text-[13.5px] font-semibold text-ink truncate">
                 {activeFileGroup.fileName}
               </span>
             </div>
@@ -412,13 +415,13 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-border bg-surface-muted text-[12px] font-medium text-muted">
-                  <th className="py-2 px-3 w-36">Evidence Type</th>
-                  <th className="py-2 px-3 w-40">Source</th>
-                  <th className="py-2 px-3 w-36">Source Record ID</th>
-                  <th className="py-2 px-3 w-40">Event Time</th>
-                  <th className="py-2 px-3">Evidence Excerpt</th>
-                  <th className="py-2 px-3 w-24 text-right">Reliability Score</th>
+                <tr className="border-b border-border bg-surface-muted text-[11.5px] font-semibold uppercase tracking-wider text-muted">
+                  <th className="py-2.5 px-4 w-28">Evidence ID</th>
+                  <th className="py-2.5 px-4 w-36">Type</th>
+                  <th className="py-2.5 px-4 w-36">Source Ref</th>
+                  <th className="py-2.5 px-4 w-40">Event Time</th>
+                  <th className="py-2.5 px-4">Excerpt</th>
+                  <th className="py-2.5 px-4 w-24 text-right">Reliability</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-[13px]">
@@ -426,28 +429,30 @@ export default function EvidenceTab({ incidentId, onEvidenceUploaded }) {
                   <tr
                     key={item.evidence_id}
                     onClick={() => setSelectedItem(item)}
-                    className="hover:bg-bg cursor-pointer"
+                    className="hover:bg-accent-soft/45 cursor-pointer transition-colors"
                   >
-                    <td className="py-2 px-3 font-mono text-[12px] text-ink whitespace-nowrap">
+                    <td className="py-2.5 px-4">
+                      <IdPill id={item.evidence_id} />
+                    </td>
+                    <td className="py-2.5 px-4 font-mono text-[12px] text-ink whitespace-nowrap">
                       {item.evidence_type}
                     </td>
-                    <td className="py-2 px-3 text-muted truncate max-w-[160px]">
-                      {item.source_name || item.source_type || "—"}
-                    </td>
-                    <td className="py-2 px-3">
+                    <td className="py-2.5 px-4">
                       {item.source_record_id ? (
                         <IdPill id={item.source_record_id} short={false} />
+                      ) : item.original_ref ? (
+                        <IdPill id={item.original_ref} />
                       ) : (
                         <span className="text-muted">—</span>
                       )}
                     </td>
-                    <td className="py-2 px-3 font-mono text-[12px] text-muted whitespace-nowrap">
+                    <td className="py-2.5 px-4 font-mono text-[12px] text-muted whitespace-nowrap">
                       {formatDateTime(item.event_time)}
                     </td>
-                    <td className="py-2 px-3 text-muted max-w-md truncate">
+                    <td className="py-2.5 px-4 text-text max-w-md truncate">
                       {item.excerpt || "—"}
                     </td>
-                    <td className="py-2 px-3 font-mono text-[12px] text-ink text-right">
+                    <td className="py-2.5 px-4 font-mono text-[12px] text-accent font-medium text-right">
                       {formatScore(item.reliability_score)}
                     </td>
                   </tr>

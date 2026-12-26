@@ -1,4 +1,3 @@
-
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, FileJson, Loader2 } from "lucide-react";
@@ -92,7 +91,7 @@ export default function NewIncidentPage() {
       setSeverity(nextSeverity);
       setStartedAt(nextStartedAt);
       setEndedAt(nextEndedAt);
-      setAutoFillInfo(`Auto-filled from ${file.name}`);
+      setAutoFillInfo(`Fields populated from ${file.name}`);
     } catch {
       setError(`Could not parse "${file.name}" as valid JSON.`);
     } finally {
@@ -107,11 +106,11 @@ export default function NewIncidentPage() {
     setError(null);
 
     if (!title.trim()) {
-      setError("Title is required.");
+      setError("Incident title is required.");
       return;
     }
     if (!originalText.trim()) {
-      setError("Description is required.");
+      setError("Incident description is required.");
       return;
     }
 
@@ -119,7 +118,7 @@ export default function NewIncidentPage() {
     if (startedAt) {
       const parsed = new Date(startedAt);
       if (Number.isNaN(parsed.getTime())) {
-        setError("Started at must be a valid date and time.");
+        setError("Start date & time must be valid.");
         return;
       }
       isoStartedAt = parsed.toISOString();
@@ -129,7 +128,7 @@ export default function NewIncidentPage() {
     if (endedAt) {
       const parsedEnd = new Date(endedAt);
       if (Number.isNaN(parsedEnd.getTime())) {
-        setError("Ended at must be a valid date and time.");
+        setError("End date & time must be valid.");
         return;
       }
       if (isoStartedAt && parsedEnd.getTime() < new Date(isoStartedAt).getTime()) {
@@ -157,23 +156,23 @@ export default function NewIncidentPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5 py-2">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="max-w-4xl space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <Link
             to="/incidents"
-            className="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-ink"
+            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-ink transition-colors"
           >
-            <ArrowLeft size={16} />
-            <span>Back to incidents</span>
+            <ArrowLeft size={15} />
+            <span>Back to Investigations</span>
           </Link>
 
-          <h1 className="rw-serif mt-2 text-[22px] font-normal text-ink tracking-tight">
-            Register New Incident
+          <h1 className="rw-display mt-2 text-[24px] font-semibold text-ink tracking-tight">
+            New Investigation
           </h1>
 
-          <p className="text-[12px] text-muted mt-0.5">
-            Enter incident details manually or auto-fill from a JSON file for demo.
+          <p className="text-[13.5px] text-muted mt-1">
+            Register an incident record manually or import fields from an incident JSON file. After creation, you can attach telemetry and run the workflow.
           </p>
         </div>
 
@@ -188,7 +187,7 @@ export default function NewIncidentPage() {
           <button
             type="button"
             onClick={() => jsonInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium text-ink bg-surface border border-border-strong rounded-[5px] hover:bg-neutral-bg cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium text-ink bg-surface border border-border-strong rounded-[9px] hover:border-accent transition-colors cursor-pointer"
           >
             <FileJson size={15} className="text-accent" />
             <span>Auto-Fill from JSON</span>
@@ -197,7 +196,7 @@ export default function NewIncidentPage() {
       </div>
 
       {autoFillInfo && (
-        <div className="px-3 py-2 bg-success-bg border border-success-border rounded-[6px] text-[12px] font-medium text-success">
+        <div className="px-4 py-2.5 bg-success-bg border border-success-border rounded-[10px] text-[13px] font-medium text-success">
           {autoFillInfo}
         </div>
       )}
@@ -206,15 +205,18 @@ export default function NewIncidentPage() {
 
       <form
         onSubmit={handleSubmit}
-        className="bg-surface border border-border rounded-[8px] p-6 space-y-5"
+        className="rw-card rounded-[14px] p-6 space-y-5"
       >
         <div>
           <label
             htmlFor="incident-title"
-            className="block text-[13px] font-medium text-ink mb-1.5"
+            className="block text-[13px] font-semibold text-ink"
           >
             Incident Title <span className="text-danger">*</span>
           </label>
+          <p className="text-[12px] text-muted mt-0.5 mb-1.5">
+            Concise summary of the production failure (max 200 characters).
+          </p>
           <input
             id="incident-title"
             type="text"
@@ -222,26 +224,29 @@ export default function NewIncidentPage() {
             maxLength={200}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Order service unavailable after deployment"
-            className="w-full px-3.5 py-2 text-[14px] bg-surface border border-border rounded-[5px] text-text placeholder:text-muted focus:outline-none focus:border-accent"
+            placeholder="e.g. Order service CrashLoopBackOff following ConfigMap deployment"
+            className="w-full px-3.5 py-2.5 text-[14px] bg-surface-muted border border-border rounded-[9px] text-ink placeholder:text-muted focus:outline-none focus:border-accent focus:bg-surface"
           />
         </div>
 
         <div>
           <label
             htmlFor="incident-description"
-            className="block text-[13px] font-medium text-ink mb-1.5"
+            className="block text-[13px] font-semibold text-ink"
           >
             Incident Description <span className="text-danger">*</span>
           </label>
+          <p className="text-[12px] text-muted mt-0.5 mb-1.5">
+            Describe observed symptoms, customer impact, and any initial context known by responders.
+          </p>
           <textarea
             id="incident-description"
             required
-            rows={6}
+            rows={5}
             value={originalText}
             onChange={(e) => setOriginalText(e.target.value)}
-            placeholder="Describe what happened, the observed symptoms, and the impact..."
-            className="w-full px-3.5 py-2 text-[14px] bg-surface border border-border rounded-[5px] text-text placeholder:text-muted focus:outline-none focus:border-accent"
+            placeholder="Describe what happened, affected endpoints, and observed error behavior..."
+            className="w-full px-3.5 py-2.5 text-[14px] bg-surface-muted border border-border rounded-[9px] text-ink placeholder:text-muted focus:outline-none focus:border-accent focus:bg-surface"
           />
         </div>
 
@@ -249,7 +254,7 @@ export default function NewIncidentPage() {
           <div>
             <label
               htmlFor="incident-service"
-              className="block text-[13px] font-medium text-ink mb-1.5"
+              className="block text-[13px] font-semibold text-ink mb-1.5"
             >
               Affected Service
             </label>
@@ -259,14 +264,14 @@ export default function NewIncidentPage() {
               value={affectedService}
               onChange={(e) => setAffectedService(e.target.value)}
               placeholder="e.g. order-service"
-              className="w-full px-3.5 py-2 text-[14px] bg-surface border border-border rounded-[5px] text-text placeholder:text-muted focus:outline-none focus:border-accent"
+              className="w-full px-3.5 py-2.5 text-[14px] bg-surface-muted border border-border rounded-[9px] text-ink placeholder:text-muted focus:outline-none focus:border-accent focus:bg-surface"
             />
           </div>
 
           <div>
             <label
               htmlFor="incident-severity"
-              className="block text-[13px] font-medium text-ink mb-1.5"
+              className="block text-[13px] font-semibold text-ink mb-1.5"
             >
               Severity Level
             </label>
@@ -274,7 +279,7 @@ export default function NewIncidentPage() {
               id="incident-severity"
               value={severity}
               onChange={(e) => setSeverity(e.target.value)}
-              className="w-full px-3 py-2 text-[14px] bg-surface border border-border rounded-[5px] text-text focus:outline-none focus:border-accent"
+              className="w-full px-3.5 py-2.5 text-[14px] bg-surface-muted border border-border rounded-[9px] text-ink focus:outline-none focus:border-accent focus:bg-surface"
             >
               {SEVERITIES.map((sev) => (
                 <option key={sev} value={sev}>
@@ -287,7 +292,7 @@ export default function NewIncidentPage() {
           <div>
             <label
               htmlFor="incident-started-at"
-              className="block text-[13px] font-medium text-ink mb-1.5"
+              className="block text-[13px] font-semibold text-ink mb-1.5"
             >
               Start Date & Time
             </label>
@@ -296,45 +301,45 @@ export default function NewIncidentPage() {
               type="datetime-local"
               value={startedAt}
               onChange={(e) => setStartedAt(e.target.value)}
-              className="w-full px-3 py-2 text-[14px] bg-surface border border-border rounded-[5px] text-text focus:outline-none focus:border-accent"
+              className="w-full px-3.5 py-2.5 text-[14px] bg-surface-muted border border-border rounded-[9px] text-ink focus:outline-none focus:border-accent focus:bg-surface"
             />
           </div>
 
           <div>
             <label
               htmlFor="incident-ended-at"
-              className="block text-[13px] font-medium text-ink mb-1.5"
+              className="block text-[13px] font-semibold text-ink mb-1.5"
             >
-              End Date & Time <span className="text-muted font-normal">(Optional)</span>
+              End Date & Time{" "}
+              <span className="text-muted font-normal">(Optional)</span>
             </label>
             <input
               id="incident-ended-at"
               type="datetime-local"
               value={endedAt}
               onChange={(e) => setEndedAt(e.target.value)}
-              className="w-full px-3 py-2 text-[14px] bg-surface border border-border rounded-[5px] text-text focus:outline-none focus:border-accent"
+              className="w-full px-3.5 py-2.5 text-[14px] bg-surface-muted border border-border rounded-[9px] text-ink focus:outline-none focus:border-accent focus:bg-surface"
             />
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+        <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
           <Link
             to="/incidents"
-            className="px-3 py-1.5 text-[13px] font-medium text-muted bg-surface border border-border rounded-[5px] hover:bg-neutral-bg hover:text-ink"
+            className="px-4 py-2 text-[13px] font-medium text-muted bg-surface border border-border rounded-[9px] hover:border-border-strong hover:text-ink transition-colors"
           >
             Cancel
           </Link>
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-medium text-accent-contrast bg-accent hover:bg-accent-hover rounded-[5px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2 text-[13.5px] font-semibold text-white bg-accent hover:bg-accent-hover rounded-[9px] shadow-[0_4px_12px_rgba(65,109,255,0.28)] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
-            {submitting && <Loader2 size={16} className="animate-spin" />}
-            <span>{submitting ? "Creating..." : "Create Incident"}</span>
+            {submitting && <Loader2 size={15} className="animate-spin" />}
+            <span>{submitting ? "Creating Investigation..." : "Create Investigation"}</span>
           </button>
         </div>
       </form>
     </div>
   );
 }
-

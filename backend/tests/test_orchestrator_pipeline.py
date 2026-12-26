@@ -355,3 +355,208 @@ def test_merge_findings_waits_and_accumulates_across_batches():
 def test_generate_context_summary_prerequisite_guard():
     res_ctx = generate_context_summary({"status": "prepared"})
     assert res_ctx["status"] == "failed"
+
+
+def test_rate_limit_warnings_surfaced_across_stages():
+    from app.services.groq_client import GroqClientError
+    from app.workflow.findings_aggregator.node import findings_aggregator
+    from app.workflow.nodes import hypothesis_agent_execution
+
+    # 1. Context Summary surfaces Groq 429 inside quality_warnings & api_limit_warnings
+    with patch("app.context_summary.synthesizer.os.getenv", return_value="gsk_fake"), \
+         patch(
+             "app.context_summary.synthesizer._call_groq_api",
+             return_value=(None, "Groq API returned 429: TPM limit reached"),
+         ):
+        ctx_res = generate_context_summary(
+            {
+                "status": "READY",
+                "incident": {"incident_id": "INC-429", "title": "Outage", "affected_service": "api"},
+                "evidences": [{"evidence_id": "e1", "source_name": "app.log", "evidence_type": "application_log", "excerpt": "err"}],
+            }
+        )
+    assert any("Groq API limit reached" in w for w in ctx_res.get("api_limit_warnings", []))
+
+    # 2. Orchestrator surfaces Groq 429 into api_limit_warnings
+    with patch("app.orchestrator.agent.call_groq_json", side_effect=GroqClientError("Groq API returned 429: rate_limit_exceeded")):
+        orch_res = orchestrate_tasks({"status": "READY", "context_summary": _make_context_summary()})
+    assert orch_res["orchestration_status"] == "FAILED"
+    assert any("[Orchestrator]" in w for w in orch_res.get("api_limit_warnings", []))
+
+    # 3. Hypothesis Agent surfaces 429 into api_limit_warnings
+    with patch(
+        "app.workflow.nodes.run_hypothesis_agent_task",
+        return_value={"hypothesis_findings": [{"task_id": "TASK-001", "status": "FAILED", "errors": ["Groq API returned 429: TPM limit"]}]},
+    ):
+        hyp_res = hypothesis_agent_execution({"incident_context": {"incident_id": "INC-429"}, "task": {"task_id": "TASK-001"}})
+    assert any("[TASK-001]" in w for w in hyp_res.get("api_limit_warnings", []))
+
+    # 4. Findings Aggregator surfaces 413/429 into aggregation_error & api_limit_warnings
+    with patch(
+        "app.workflow.findings_aggregator.node.get_structured_aggregator_llm",
+        side_effect=RuntimeError("Error code: 413 - tokens per minute (TPM): Limit 8000"),
+    ):
+        agg_res = findings_aggregator(
+            {
+                "incident_id": "INC-429",
+                "context_summary": _make_context_summary(),
+                "hypothesis_findings": [
+                    {
+                        "task_id": "TASK-001",
+                        "hypothesis": "H1",
+                        "reasoning": "R1",
+                        "supporting_evidence": [],
+                        "contradicting_evidence": [],
+                        "evidence_gaps": [],
+                    }
+                ],
+            }
+        )
+    assert agg_res["aggregation_status"] == "failed"
+    assert "413" in agg_res["aggregation_error"]
+    assert any("[Findings Aggregator]" in w for w in agg_res.get("api_limit_warnings", []))
+
+
+def test_rerun_same_thread_resets_previous_hypothesis_findings():
+    from langgraph.checkpoint.memory import MemorySaver
+    from app.workflow.state import RESET_SENTINEL
+
+    saver = MemorySaver()
+    graph = build_investigation_graph(checkpointer=saver)
+    config = {"configurable": {"thread_id": "investigation-rerun-check"}}
+
+    def make_llm(prefix: str):
+        return {
+            "investigation_strategy": {"overview": f"{prefix} strategy", "key_investigation_questions": ["Q1"]},
+            "tasks": [_make_llm_task(1, objective=f"{prefix} obj 1", question=f"{prefix} q 1")],
+        }
+
+    def run_mock_agent(incident_context, task):
+        return {
+            "hypothesis_findings": [
+                {
+                    "task_id": task["task_id"],
+                    "hypothesis": f"{task['task']['objective']} hypothesis",
+                    "reasoning": "Evidence matched",
+                    "supporting_evidence": [],
+                    "contradicting_evidence": [],
+                    "evidence_gaps": [],
+                    "status": "COMPLETED",
+                }
+            ]
+        }
+
+    base_state = {
+        "incident": {
+            "incident_id": "INC-RERUN-1",
+            "title": "Service crash",
+            "original_text": "CrashLoopBackOff",
+            "affected_service": "order-service",
+            "severity": "SEV1",
+            "occurred_at": "2026-10-24T09:30:00+05:30",
+            "status": "pending",
+        },
+        "evidences": [],
+        "hypothesis_findings": [RESET_SENTINEL],
+        "api_limit_warnings": [RESET_SENTINEL],
+    }
+
+    with patch("app.context_summary.synthesizer.os.getenv", return_value=""), \
+         patch("app.orchestrator.agent.call_groq_json", return_value=make_llm("Run1")), \
+         patch("app.workflow.nodes.run_hypothesis_agent_task", side_effect=run_mock_agent), \
+         patch("app.workflow.findings_aggregator.node.save_report"):
+        res1 = graph.invoke(dict(base_state, run_id="run-1"), config=config)
+
+    assert len(res1["hypothesis_findings"]) == 1
+    assert "Run1" in res1["hypothesis_findings"][0]["hypothesis"]
+
+    with patch("app.context_summary.synthesizer.os.getenv", return_value=""), \
+         patch("app.orchestrator.agent.call_groq_json", return_value=make_llm("Run2")), \
+         patch("app.workflow.nodes.run_hypothesis_agent_task", side_effect=run_mock_agent), \
+         patch("app.workflow.findings_aggregator.node.save_report"):
+        res2 = graph.invoke(dict(base_state, run_id="run-2"), config=config)
+
+    # Previous run's finding must NOT be appended onto the second run
+    assert len(res2["hypothesis_findings"]) == 1
+    assert "Run2" in res2["hypothesis_findings"][0]["hypothesis"]
+    assert all("Run1" not in f.get("hypothesis", "") for f in res2["hypothesis_findings"])
+
+
+def test_findings_aggregator_budget_trim_and_413_retry():
+    from app.workflow.findings_aggregator.node import (
+        _build_budgeted_aggregator_inputs,
+        findings_aggregator,
+    )
+    from app.workflow.findings_aggregator.schemas import ConsolidatedRCAReport
+
+    long_content = "X" * 600
+    findings = [
+        {
+            "task_id": f"TASK-00{i}",
+            "role_name": f"Analyst {i}",
+            "task_title": f"Task {i}",
+            "hypothesis": f"Hypothesis {i}",
+            "reasoning": "R" * 900,
+            "confidence": 0.9,
+            "supporting_evidence": [
+                {
+                    "evidence_id": f"5e75e38e-fc34-41bd-a130-97828c58130{i}{j}",
+                    "service": "order-service",
+                    "representation_type": "log_cluster",
+                    "content": long_content,
+                }
+                for j in range(6)
+            ],
+            "contradicting_evidence": [],
+            "evidence_gaps": ["Missing diff"],
+            "status": "COMPLETED",
+        }
+        for i in range(1, 5)
+    ]
+
+    ctx_json, findings_json = _build_budgeted_aggregator_inputs(
+        _make_context_summary(), findings, max_payload_chars=12500
+    )
+    assert len(ctx_json) + len(findings_json) <= 12500
+
+    valid_report = ConsolidatedRCAReport(
+        incident_id="INC-413",
+        investigation_summary="Summary",
+        consolidated_hypotheses=[],
+        disagreements=[],
+        evidence_gaps=["Missing diff"],
+        causal_links=[],
+        unresolved_questions=[],
+        completed_tasks=4,
+        failed_tasks=0,
+        total_tasks=4,
+    )
+
+    from langchain_core.runnables import RunnableLambda
+
+    calls = []
+
+    def fake_llm_factory(api_key_override=None, model_override=None):
+        def _invoke(prompt_value):
+            calls.append(len(prompt_value.to_string()))
+            if len(calls) == 1:
+                raise RuntimeError("Error code: 413 - tokens per minute (TPM): Limit 8000, Requested 8006")
+            return valid_report
+
+        return RunnableLambda(_invoke)
+
+    with patch("app.workflow.findings_aggregator.node.get_structured_aggregator_llm", side_effect=fake_llm_factory), \
+         patch("app.workflow.findings_aggregator.node.save_report") as mock_save:
+        res = findings_aggregator(
+            {
+                "incident_id": "INC-413",
+                "context_summary": _make_context_summary(),
+                "hypothesis_findings": findings,
+            }
+        )
+
+    assert res["aggregation_status"] == "completed"
+    assert res["aggregation_error"] is None
+    assert len(calls) == 2
+    assert calls[1] < calls[0]
+    mock_save.assert_called_once()

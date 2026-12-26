@@ -1,4 +1,3 @@
-
 import { useEffect } from "react";
 import { X } from "lucide-react";
 import IdPill from "./IdPill";
@@ -18,7 +17,7 @@ export default function EvidenceDrawer({ item, onClose }) {
   if (!item) return null;
 
   const metaRows = [
-    ["Evidence ID", <IdPill id={item.evidence_id} />],
+    ["Evidence ID", <IdPill id={item.evidence_id} short={false} />],
     ["Evidence Type", <span className="font-mono text-[12px]">{item.evidence_type}</span>],
     ["Source Type", item.source_type || "—"],
     ["Source Name", item.source_name || "—"],
@@ -44,7 +43,7 @@ export default function EvidenceDrawer({ item, onClose }) {
     ],
     [
       "Reliability Score",
-      <span className="font-mono text-[12px]">
+      <span className="font-mono text-[12px] text-accent font-medium">
         {formatScore(item.reliability_score)}
       </span>,
     ],
@@ -63,7 +62,7 @@ export default function EvidenceDrawer({ item, onClose }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       <div
-        className="fixed inset-0"
+        className="fixed inset-0 backdrop-blur-xs"
         style={{ backgroundColor: "var(--rw-scrim)" }}
         onClick={onClose}
         aria-hidden="true"
@@ -71,11 +70,11 @@ export default function EvidenceDrawer({ item, onClose }) {
       <aside
         role="dialog"
         aria-label="Evidence details"
-        className="relative z-10 w-full max-w-xl bg-surface border-l border-border h-full flex flex-col"
+        className="relative z-10 w-full max-w-xl bg-bg border-l border-border h-full flex flex-col shadow-2xl"
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-          <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-[14px] font-semibold text-ink truncate">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-surface">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h2 className="text-[15px] font-semibold text-ink truncate">
               Evidence Details
             </h2>
             <IdPill id={item.evidence_id} />
@@ -84,22 +83,22 @@ export default function EvidenceDrawer({ item, onClose }) {
             type="button"
             onClick={onClose}
             aria-label="Close details"
-            className="p-1 rounded-[4px] text-muted hover:text-ink hover:bg-neutral-bg cursor-pointer"
+            className="p-1.5 rounded-[8px] text-muted hover:text-ink hover:bg-surface-2 cursor-pointer transition-colors"
           >
             <X size={16} />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="border border-border rounded-[8px] overflow-hidden">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          <div className="rw-card rounded-[12px] overflow-hidden">
             <table className="w-full border-collapse text-[13px]">
               <tbody className="divide-y divide-border">
                 {metaRows.map(([label, value]) => (
                   <tr key={label}>
-                    <th className="w-36 py-1.5 px-3 text-left text-[12px] font-medium text-muted bg-surface-muted align-top">
+                    <th className="w-36 py-2 px-3.5 text-left text-[12px] font-medium text-muted bg-surface-muted align-top">
                       {label}
                     </th>
-                    <td className="py-1.5 px-3 text-text">{value}</td>
+                    <td className="py-2 px-3.5 text-ink">{value}</td>
                   </tr>
                 ))}
               </tbody>
@@ -107,18 +106,18 @@ export default function EvidenceDrawer({ item, onClose }) {
           </div>
 
           {item.excerpt && (
-            <div className="space-y-1">
-              <div className="text-[12px] font-medium text-muted">Evidence Excerpt</div>
-              <div className="p-2.5 bg-surface-muted border border-border rounded-[6px] font-mono text-[12px] text-ink whitespace-pre-wrap break-words">
+            <div className="space-y-1.5">
+              <div className="text-[12px] font-semibold text-muted">
+                Evidence Excerpt
+              </div>
+              <div className="p-3.5 bg-surface border border-border rounded-[10px] font-mono text-[12px] text-ink whitespace-pre-wrap break-words">
                 {item.excerpt}
               </div>
             </div>
           )}
 
-          <div className="space-y-1">
-            <div className="text-[12px] font-medium text-muted">
-              Raw Data
-            </div>
+          <div className="space-y-1.5">
+            <div className="text-[12px] font-semibold text-muted">Raw Payload</div>
             <JsonViewer data={item.payload ?? {}} label="payload" />
           </div>
         </div>

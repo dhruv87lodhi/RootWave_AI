@@ -1,36 +1,69 @@
 :root {
-  --rw-bg: #f7f5f0;
+  color-scheme: light;
+
+  /* Internal App Light Theme + Dark Navy Sidebar */
+  --rw-sidebar: #111b33;
+  --rw-sidebar-hover: #192646;
+  --rw-sidebar-active: rgba(65, 109, 255, 0.18);
+  --rw-sidebar-border: rgba(255, 255, 255, 0.09);
+  --rw-sidebar-text: #cbd5e1;
+  --rw-sidebar-muted: #8a99b5;
+
+  --rw-bg: #f4f6fa;
+  --rw-bg-elevated: #f8fafc;
   --rw-surface: #ffffff;
-  --rw-surface-muted: #f1efe9;
-  --rw-border: #e2dfd7;
-  --rw-border-strong: #cdc9be;
-  --rw-text: #18181b;
-  --rw-ink: #111113;
-  --rw-muted: #66635b;
-  --rw-accent: #2d3e5e;
-  --rw-accent-hover: #22304a;
+  --rw-surface-2: #f1f5f9;
+  --rw-surface-muted: #f8fafc;
+
+  --rw-border: #e5eaf2;
+  --rw-border-strong: #cbd5e1;
+
+  --rw-text: #17243b;
+  --rw-ink: #17243b;
+  --rw-muted: #64748b;
+
+  /* Brand Blue */
+  --rw-accent: #416dff;
+  --rw-accent-bright: #416dff;
+  --rw-accent-glow: #325ae0;
+  --rw-accent-hover: #325ae0;
   --rw-accent-contrast: #ffffff;
-  --rw-success: #1f6e43;
-  --rw-success-bg: #eef6f1;
-  --rw-success-border: #c5e1cf;
-  --rw-warning: #9a5b13;
-  --rw-warning-bg: #faf3e8;
-  --rw-warning-border: #ebd4b0;
-  --rw-danger: #a62b2b;
-  --rw-danger-bg: #fbefef;
-  --rw-danger-border: #ecc8c8;
-  --rw-neutral: #52504a;
-  --rw-neutral-bg: #efede7;
-  --rw-scrim: rgba(17, 17, 19, 0.24);
-  --rw-font-serif: Georgia, "Times New Roman", Times, serif;
-  --rw-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
-    Arial, sans-serif;
+  --rw-accent-soft: #eef3ff;
+  --rw-accent-border: #c7d7fe;
+
+  /* Semantic Status Colors */
+  --rw-success: #168a70;
+  --rw-success-bg: #ebf7f4;
+  --rw-success-border: #b8e3d8;
+
+  --rw-warning: #d99a36;
+  --rw-warning-bg: #fef7ea;
+  --rw-warning-border: #f4dcac;
+
+  --rw-danger: #d94b4b;
+  --rw-danger-bg: #fdf0f0;
+  --rw-danger-border: #f5c2c2;
+
+  --rw-neutral: #475569;
+  --rw-neutral-bg: #f1f5f9;
+
+  --rw-scrim: rgba(17, 27, 51, 0.45);
+
+  /* Typography */
+  --rw-font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, Helvetica, Arial, sans-serif;
+  --rw-font-serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, Helvetica, Arial, sans-serif;
+  --rw-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, Helvetica, Arial, sans-serif;
   --rw-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     monospace;
 }
 
-.rw-serif {
-  font-family: var(--rw-font-serif);
+.rw-serif,
+.rw-display {
+  font-family: var(--rw-font-display);
+  letter-spacing: -0.02em;
 }
 
 .rw-mono {
@@ -42,11 +75,40 @@ body {
   background-color: var(--rw-bg);
   color: var(--rw-text);
   font-family: var(--rw-font-sans);
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: 14px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-* {
-  box-shadow: none !important;
+/* Marketing Landing Hero (Dark Navy + Electric Blue per Reference 1) */
+.rw-hero-backdrop {
+  background:
+    radial-gradient(
+      62% 58% at 72% 22%,
+      rgba(65, 109, 255, 0.34) 0%,
+      rgba(37, 99, 235, 0.14) 44%,
+      rgba(11, 18, 36, 0) 78%
+    ),
+    radial-gradient(
+      45% 40% at 20% 15%,
+      rgba(96, 165, 250, 0.14) 0%,
+      rgba(11, 18, 36, 0) 72%
+    ),
+    linear-gradient(180deg, #0b1224 0%, #111b33 60%, #0b1224 100%);
+}
+
+/* Internal Light App Card Surface (Reference 3) */
+.rw-card,
+.rw-bento-card {
+  background-color: var(--rw-surface);
+  border: 1px solid var(--rw-border);
+  box-shadow: 0 1px 3px rgba(17, 27, 51, 0.04), 0 4px 14px -4px rgba(17, 27, 51, 0.05);
+}
+
+/* Light Dot-Matrix Canvas for Workflow View (Reference 2 adapted to light theme) */
+.rw-dot-grid {
+  background-color: #f8fafc;
+  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-size: 20px 20px;
 }

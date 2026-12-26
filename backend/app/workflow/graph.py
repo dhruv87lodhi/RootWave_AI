@@ -1,4 +1,5 @@
 from langgraph.graph import END, StateGraph
+from app.workflow.findings_aggregator import findings_aggregator
 from app.workflow.nodes import (
     dispatch_tasks,
     generate_context_summary,
@@ -35,6 +36,7 @@ def build_investigation_graph(checkpointer=None):
     graph.add_node("dispatch_tasks", dispatch_tasks)
     graph.add_node("hypothesis_agent_execution", hypothesis_agent_execution)
     graph.add_node("merge_findings", merge_findings)
+    graph.add_node("findings_aggregator", findings_aggregator)
 
     graph.set_entry_point("receive_incident")
 
@@ -84,8 +86,13 @@ def build_investigation_graph(checkpointer=None):
 
     graph.add_conditional_edges(
         "merge_findings",
-        lambda state: "dispatch_tasks" if state.get("pending_tasks") else END,
-        {"dispatch_tasks": "dispatch_tasks", END: END},
+        lambda state: "dispatch_tasks" if state.get("pending_tasks") else "findings_aggregator",
+        {
+            "dispatch_tasks": "dispatch_tasks",
+            "findings_aggregator": "findings_aggregator",
+        },
     )
+
+    graph.add_edge("findings_aggregator", END)
 
     return graph.compile(checkpointer=checkpointer)

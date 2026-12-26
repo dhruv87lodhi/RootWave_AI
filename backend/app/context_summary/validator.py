@@ -61,7 +61,7 @@ def _sanitize_observations(
     return sanitized
 
 
-def _sanitize_readiness_verdict(raw_verdict: Any) -> Dict[str, Any]:
+def _sanitize_readiness_verdict(raw_verdict: Any, has_sources: bool = True) -> Dict[str, Any]:
     """Normalizes readiness status and guarantees BLOCKED never dispatches workers."""
     verdict = raw_verdict if isinstance(raw_verdict, dict) else {}
     status = str(verdict.get("status", "READY")).upper()
@@ -71,6 +71,9 @@ def _sanitize_readiness_verdict(raw_verdict: Any) -> Dict[str, Any]:
     can_dispatch = bool(verdict.get("can_dispatch_workers", status != "BLOCKED"))
     if status == "BLOCKED":
         can_dispatch = False
+    elif status == "PARTIALLY_READY" and has_sources:
+        # PARTIALLY_READY incidents still contain usable signals to dispatch workers.
+        can_dispatch = True
 
     return {
         "status": status,
@@ -97,7 +100,10 @@ def validate_and_enforce_guardrails(
             "reported_window": preprocessed["reported_window"],
             "clock_skew_notes": preprocessed["clock_skew_notes"],
         },
-        "readiness_verdict": _sanitize_readiness_verdict(llm_output.get("readiness_verdict")),
+        "readiness_verdict": _sanitize_readiness_verdict(
+            llm_output.get("readiness_verdict"),
+            has_sources=bool(available_evidence),
+        ),
         "evidence_overview": {
             "total_sources_available": preprocessed["total_sources"],
             "services_covered": preprocessed["services_covered"],
