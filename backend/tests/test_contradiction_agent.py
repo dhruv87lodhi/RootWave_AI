@@ -517,29 +517,60 @@ def test_node2_all_queries_failed_sets_status_failed(monkeypatch):
     mock_session.close.assert_called_once()
 
 
+def _fake_groq_full_pipeline(**kwargs):
+    prompt = kwargs.get("user_prompt", "")
+    if "EVALUATION INPUTS:" in prompt:
+        return {
+            "evaluations": [
+                {
+                    "hypothesis_id": "H2",
+                    "verdict": "CONTRADICTED",
+                    "claims_verified": [],
+                    "claims_contradicted": ["C2"],
+                    "contradictions_found": ["No retry spike observed in retrieved chunks."],
+                    "supporting_evidence_ids": [],
+                    "contradicting_evidence_ids": ["ev-1"],
+                    "strength_score": 0.2,
+                    "contradiction_score": 0.9,
+                    "summary": "Counter-evidence contradicts H2.",
+                },
+                {
+                    "hypothesis_id": "H1",
+                    "verdict": "SUPPORTED",
+                    "claims_verified": ["C1"],
+                    "claims_contradicted": [],
+                    "contradictions_found": [],
+                    "supporting_evidence_ids": ["ev-1"],
+                    "contradicting_evidence_ids": [],
+                    "strength_score": 0.9,
+                    "contradiction_score": 0.05,
+                    "summary": "Evidence strongly supports H1.",
+                },
+            ],
+            "_usage": {"total_tokens": 410},
+        }
+    return {
+        "hypotheses": [
+            {
+                "hypothesis_id": "H1",
+                "test_questions": ["Q1"],
+                "search_queries": ["SQ1"],
+                "required_claims": ["C1"],
+            },
+            {
+                "hypothesis_id": "H2",
+                "test_questions": ["Q2"],
+                "search_queries": ["SQ2"],
+                "required_claims": ["C2"],
+            },
+        ]
+    }
+
+
 def test_subgraph_runs_node1_then_node2_and_stops_on_node1_failure(monkeypatch):
     _mock_db_session(monkeypatch, row=(_make_report(),))
     _mock_env(monkeypatch, CONTRADICTION_GROQ_API_KEY="dedicated-key")
-    monkeypatch.setattr(
-        nodes,
-        "call_groq_json",
-        lambda **kwargs: {
-            "hypotheses": [
-                {
-                    "hypothesis_id": "H1",
-                    "test_questions": ["Q1"],
-                    "search_queries": ["SQ1"],
-                    "required_claims": ["C1"],
-                },
-                {
-                    "hypothesis_id": "H2",
-                    "test_questions": ["Q2"],
-                    "search_queries": ["SQ2"],
-                    "required_claims": ["C2"],
-                },
-            ]
-        },
-    )
+    monkeypatch.setattr(nodes, "call_groq_json", _fake_groq_full_pipeline)
     monkeypatch.setattr(
         nodes,
         "search_chunks",
@@ -562,7 +593,7 @@ def test_subgraph_runs_node1_then_node2_and_stops_on_node1_failure(monkeypatch):
     subgraph = build_contradiction_agent_subgraph()
     result = subgraph.invoke({"incident_id": INCIDENT_ID, "errors": [], "api_limit_warnings": []})
 
-    assert "status" not in result
+    assert result["status"] == "COMPLETED"
     assert _classify_retrieval_outcome(result) == "success"
     assert set(result["retrieved_chunks"].keys()) == {"H1", "H2"}
     assert result["retrieved_evidence_ids"] == ["ev-1"]
@@ -700,29 +731,10 @@ def test_node3_fails_when_hypotheses_missing():
     assert any("hypotheses" in e for e in out["errors"])
 
 
-def test_subgraph_runs_nodes_1_2_3_and_stops_on_node2_failure(monkeypatch):
+def test_subgraph_runs_nodes_1_2_3_4_5_and_stops_on_node2_failure(monkeypatch):
     _mock_db_session(monkeypatch, row=(_make_report(),))
     _mock_env(monkeypatch, CONTRADICTION_GROQ_API_KEY="dedicated-key")
-    monkeypatch.setattr(
-        nodes,
-        "call_groq_json",
-        lambda **kwargs: {
-            "hypotheses": [
-                {
-                    "hypothesis_id": "H1",
-                    "test_questions": ["Q1"],
-                    "search_queries": ["SQ1"],
-                    "required_claims": ["C1"],
-                },
-                {
-                    "hypothesis_id": "H2",
-                    "test_questions": ["Q2"],
-                    "search_queries": ["SQ2"],
-                    "required_claims": ["C2"],
-                },
-            ]
-        },
-    )
+    monkeypatch.setattr(nodes, "call_groq_json", _fake_groq_full_pipeline)
     monkeypatch.setattr(
         nodes,
         "search_chunks",
@@ -752,7 +764,7 @@ def test_subgraph_runs_nodes_1_2_3_and_stops_on_node2_failure(monkeypatch):
         }
     )
 
-    assert "status" not in result
+    assert result["status"] == "COMPLETED"
     assert set(result["validation_results"].keys()) == {"H1", "H2"}
     assert result["validation_results"]["H1"]["id_valid"] is True
     assert result["validation_results"]["H1"]["timestamp_valid"] is True
@@ -760,8 +772,286 @@ def test_subgraph_runs_nodes_1_2_3_and_stops_on_node2_failure(monkeypatch):
     assert result["validation_results"]["H2"]["id_valid"] is False
     assert result["validation_results"]["H2"]["missing_ids"] == ["ev-2"]
 
-    # Node 2 total RAG failure must short-circuit Node 3.
+    assert [e["hypothesis_id"] for e in result["evaluations"]] == ["H1", "H2"]
+    assert [r["hypothesis_id"] for r in result["ranked_hypotheses"]] == ["H1", "H2"]
+    assert result["ranked_hypotheses"][0]["rank"] == 1
+    assert result["top_hypotheses"][0]["hypothesis_id"] == "H1"
+
+    # Node 2 total RAG failure must short-circuit Node 3 and downstream nodes.
     monkeypatch.setattr(nodes, "search_chunks", MagicMock(side_effect=RuntimeError("RAG down")))
     failed_result = subgraph.invoke({"incident_id": INCIDENT_ID, "errors": [], "api_limit_warnings": []})
     assert failed_result["status"] == "FAILED"
     assert "validation_results" not in failed_result
+    assert "ranked_hypotheses" not in failed_result
+
+
+# ---------------------------------------------------------------------------
+# Node 4: evaluate_hypotheses
+# ---------------------------------------------------------------------------
+
+
+def test_node4_evaluates_and_grounds_evidence_ids(monkeypatch):
+    _mock_env(
+        monkeypatch,
+        CONTRADICTION_GROQ_API_KEY="dedicated-key",
+        CONTRADICTION_GROQ_MODEL="openai/gpt-oss-120b",
+    )
+
+    captured_kwargs = {}
+
+    def fake_call_groq_json(**kwargs):
+        captured_kwargs.update(kwargs)
+        # Deliberately swap order and inject a hallucinated evidence ID ("ev-hallucinated")
+        return {
+            "evaluations": [
+                {
+                    "hypothesis_id": "H2",
+                    "verdict": "weakened",
+                    "claims_verified": [],
+                    "claims_contradicted": ["Retry storm"],
+                    "contradictions_found": ["No retry surge"],
+                    "supporting_evidence_ids": ["ev-hallucinated"],
+                    "contradicting_evidence_ids": ["ev-2", "ev-fake-2"],
+                    "strength_score": 0.3,
+                    "contradiction_score": 0.7,
+                    "summary": "Weakened by missing retry logs.",
+                },
+                {
+                    "hypothesis_id": "H1",
+                    "verdict": "SUPPORTED",
+                    "claims_verified": ["Pool exhausted before 504s"],
+                    "claims_contradicted": [],
+                    "contradictions_found": [],
+                    "supporting_evidence_ids": ["ev-1", "ev-1", "ev-hallucinated"],
+                    "contradicting_evidence_ids": [],
+                    "strength_score": 0.92,
+                    "contradiction_score": 0.05,
+                    "summary": "Supported by connection pool telemetry.",
+                },
+            ],
+            "_usage": {"total_tokens": 500},
+        }
+
+    monkeypatch.setattr(nodes, "call_groq_json", fake_call_groq_json)
+
+    state = {
+        "incident_id": INCIDENT_ID,
+        "hypotheses": _make_report()["consolidated_hypotheses"],
+        "test_questions": [
+            {"hypothesis_id": "H1", "test_questions": ["Q1"], "required_claims": ["C1"]},
+            {"hypothesis_id": "H2", "test_questions": ["Q2"], "required_claims": ["C2"]},
+        ],
+        "retrieved_chunks": {
+            "H1": [{"chunk_id": "c-1", "source_evidence_ids": ["ev-1"], "similarity_score": 0.9}],
+            "H2": [{"chunk_id": "c-2", "source_evidence_ids": ["ev-2"], "similarity_score": 0.7}],
+        },
+        "retrieved_evidence_ids": ["ev-1", "ev-2"],
+        "validation_results": {
+            "H1": {"id_valid": True, "valid_ids": ["ev-1"], "missing_ids": [], "timestamp_valid": True, "timeline_issues": []},
+            "H2": {"id_valid": True, "valid_ids": ["ev-2"], "missing_ids": [], "timestamp_valid": True, "timeline_issues": []},
+        },
+        "errors": [],
+        "api_limit_warnings": [],
+    }
+
+    out = nodes.evaluate_hypotheses(state)
+
+    assert "status" not in out
+    assert captured_kwargs["api_key_override"] == "dedicated-key"
+    assert captured_kwargs["model_override"] == "openai/gpt-oss-120b"
+
+    evals = out["evaluations"]
+    assert [e["hypothesis_id"] for e in evals] == ["H1", "H2"]
+
+    assert evals[0]["verdict"] == "SUPPORTED"
+    assert evals[0]["supporting_evidence_ids"] == ["ev-1"]
+    assert evals[0]["dropped_ungrounded_ids"] == ["ev-hallucinated"]
+    assert evals[0]["id_grounded"] is False
+
+    assert evals[1]["verdict"] == "WEAKENED"
+    assert evals[1]["supporting_evidence_ids"] == []
+    assert evals[1]["contradicting_evidence_ids"] == ["ev-2"]
+    assert evals[1]["dropped_ungrounded_ids"] == ["ev-hallucinated", "ev-fake-2"]
+
+
+def test_node4_missing_key_and_rate_limit_failures(monkeypatch):
+    _mock_env(monkeypatch, GROQ_API_KEY="only-fallback-key")
+    out_missing = nodes.evaluate_hypotheses(
+        {
+            "incident_id": INCIDENT_ID,
+            "hypotheses": _make_report()["consolidated_hypotheses"],
+        }
+    )
+    assert out_missing["status"] == "FAILED"
+    assert any("CONTRADICTION_GROQ_API_KEY" in e for e in out_missing["errors"])
+
+    _mock_env(monkeypatch, CONTRADICTION_GROQ_API_KEY="dedicated-key")
+    monkeypatch.setattr(
+        nodes,
+        "call_groq_json",
+        MagicMock(side_effect=GroqClientError("HTTP 429 rate limit exceeded")),
+    )
+    out_rate = nodes.evaluate_hypotheses(
+        {
+            "incident_id": INCIDENT_ID,
+            "hypotheses": _make_report()["consolidated_hypotheses"],
+        }
+    )
+    assert out_rate["status"] == "FAILED"
+    assert len(out_rate["api_limit_warnings"]) == 1
+
+
+def test_node4_rejects_unknown_or_missing_hypothesis_ids(monkeypatch):
+    _mock_env(monkeypatch, CONTRADICTION_GROQ_API_KEY="dedicated-key")
+    monkeypatch.setattr(
+        nodes,
+        "call_groq_json",
+        lambda **kwargs: {
+            "evaluations": [
+                {
+                    "hypothesis_id": "H1",
+                    "verdict": "SUPPORTED",
+                    "strength_score": 0.8,
+                    "contradiction_score": 0.1,
+                    "summary": "Only H1 returned.",
+                }
+            ]
+        },
+    )
+    out = nodes.evaluate_hypotheses(
+        {
+            "incident_id": INCIDENT_ID,
+            "hypotheses": _make_report()["consolidated_hypotheses"],
+        }
+    )
+    assert out["status"] == "FAILED"
+    assert any("missing hypotheses" in e for e in out["errors"])
+
+
+# ---------------------------------------------------------------------------
+# Node 5: rank_hypotheses
+# ---------------------------------------------------------------------------
+
+
+def test_node5_computes_rtcsd_scores_ranks_and_returns_top_3():
+    hyps = [
+        {"hypothesis_id": "H1", "hypothesis": "Post-incident false lead", "reasoning": "After crash", "source_task_ids": ["T1"]},
+        {"hypothesis_id": "H2", "hypothesis": "Strong primary root cause", "reasoning": "Preceded crash", "source_task_ids": ["T1", "T2"]},
+        {"hypothesis_id": "H3", "hypothesis": "Contradicted alternate cause", "reasoning": "Disproved", "source_task_ids": ["T2"]},
+        {"hypothesis_id": "H4", "hypothesis": "Secondary plausible contributor", "reasoning": "Partial match", "source_task_ids": ["T3"]},
+    ]
+    evals = [
+        {
+            "hypothesis_id": "H1",
+            "verdict": "WEAKENED",
+            "claims_verified": ["C1"],
+            "claims_contradicted": ["C2"],
+            "contradictions_found": ["Occurred after incident start"],
+            "supporting_evidence_ids": ["ev-1"],
+            "contradicting_evidence_ids": [],
+            "dropped_ungrounded_ids": [],
+            "id_grounded": True,
+            "strength_score": 0.6,
+            "contradiction_score": 0.5,
+            "summary": "Timing invalid.",
+        },
+        {
+            "hypothesis_id": "H2",
+            "verdict": "SUPPORTED",
+            "claims_verified": ["C1", "C2"],
+            "claims_contradicted": [],
+            "contradictions_found": [],
+            "supporting_evidence_ids": ["ev-2", "ev-3", "ev-4"],
+            "contradicting_evidence_ids": [],
+            "dropped_ungrounded_ids": [],
+            "id_grounded": True,
+            "strength_score": 0.95,
+            "contradiction_score": 0.05,
+            "summary": "Strongly supported.",
+        },
+        {
+            "hypothesis_id": "H3",
+            "verdict": "CONTRADICTED",
+            "claims_verified": [],
+            "claims_contradicted": ["C1"],
+            "contradictions_found": ["Metrics contradict claim"],
+            "supporting_evidence_ids": [],
+            "contradicting_evidence_ids": ["ev-5"],
+            "dropped_ungrounded_ids": ["ev-bad"],
+            "id_grounded": False,
+            "strength_score": 0.15,
+            "contradiction_score": 0.92,
+            "summary": "Contradicted.",
+        },
+        {
+            "hypothesis_id": "H4",
+            "verdict": "INCONCLUSIVE",
+            "claims_verified": ["C1"],
+            "claims_contradicted": [],
+            "contradictions_found": [],
+            "supporting_evidence_ids": ["ev-6"],
+            "contradicting_evidence_ids": [],
+            "dropped_ungrounded_ids": [],
+            "id_grounded": True,
+            "strength_score": 0.7,
+            "contradiction_score": 0.2,
+            "summary": "Partially supported.",
+        },
+    ]
+    validation_results = {
+        "H1": {"referenced_ids": ["ev-1"], "valid_ids": ["ev-1"], "missing_ids": [], "id_valid": True, "timestamp_valid": False, "timeline_issues": ["After start"], "earliest_supporting_time": "2026-10-24T14:30:00+00:00"},
+        "H2": {"referenced_ids": ["ev-2", "ev-3"], "valid_ids": ["ev-2", "ev-3"], "missing_ids": [], "id_valid": True, "timestamp_valid": True, "timeline_issues": [], "earliest_supporting_time": "2026-10-24T14:05:00+00:00"},
+        "H3": {"referenced_ids": ["ev-5", "ev-bad"], "valid_ids": ["ev-5"], "missing_ids": ["ev-bad"], "id_valid": False, "timestamp_valid": True, "timeline_issues": [], "earliest_supporting_time": None},
+        "H4": {"referenced_ids": ["ev-6"], "valid_ids": ["ev-6"], "missing_ids": [], "id_valid": True, "timestamp_valid": True, "timeline_issues": [], "earliest_supporting_time": "2026-10-24T14:08:00+00:00"},
+    }
+    retrieved_chunks = {
+        "H1": [{"chunk_id": "c1", "source_evidence_ids": ["ev-1"], "similarity_score": 0.7}],
+        "H2": [{"chunk_id": "c2", "source_evidence_ids": ["ev-2", "ev-3", "ev-4"], "similarity_score": 0.94}],
+        "H3": [{"chunk_id": "c3", "source_evidence_ids": ["ev-5"], "similarity_score": 0.5}],
+        "H4": [{"chunk_id": "c4", "source_evidence_ids": ["ev-6"], "similarity_score": 0.75}],
+    }
+
+    out = nodes.rank_hypotheses(
+        {
+            "incident_id": INCIDENT_ID,
+            "hypotheses": hyps,
+            "evaluations": evals,
+            "validation_results": validation_results,
+            "retrieved_chunks": retrieved_chunks,
+            "errors": [],
+            "api_limit_warnings": [],
+        }
+    )
+
+    assert out["status"] == "COMPLETED"
+    ranked = out["ranked_hypotheses"]
+    top3 = out["top_hypotheses"]
+
+    assert len(ranked) == 4
+    assert len(top3) == 3
+    assert [r["hypothesis_id"] for r in ranked] == ["H2", "H4", "H1", "H3"]
+    assert [r["rank"] for r in ranked] == [1, 2, 3, 4]
+    assert [r["hypothesis_id"] for r in top3] == ["H2", "H4", "H1"]
+
+    # Check R, T, C, S, D breakdown keys & bounds
+    for item in ranked:
+        bd = item["score_breakdown"]
+        assert set(bd.keys()) == {"R", "T", "C", "S", "D"}
+        assert all(0.0 <= bd[k] <= 1.0 for k in ("R", "T", "C", "S", "D"))
+        assert 0.0 <= item["score"] <= 1.0
+
+    # H1 failed timestamp validation -> T == 0.0
+    h1_item = next(r for r in ranked if r["hypothesis_id"] == "H1")
+    assert h1_item["score_breakdown"]["T"] == 0.0
+
+
+def test_node5_fails_when_evaluations_missing():
+    out = nodes.rank_hypotheses(
+        {
+            "incident_id": INCIDENT_ID,
+            "hypotheses": _make_report()["consolidated_hypotheses"],
+            "evaluations": [],
+        }
+    )
+    assert out["status"] == "FAILED"
+    assert any("evaluations" in e for e in out["errors"])

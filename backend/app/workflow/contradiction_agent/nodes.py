@@ -1,4 +1,4 @@
-"""Nodes 1, 2, and 3 for the Contradiction Agent.
+"""Nodes 1-5 for the Contradiction & Hypothesis Ranking Agent.
 
 Node 1: generate_test_questions
     Loads consolidated hypotheses from `aggregated_rca_reports` in PostgreSQL
@@ -15,7 +15,15 @@ Node 3: validate_ids_and_timestamps
     Pure-Python + PostgreSQL check verifying whether cited evidence IDs exist
     and whether supporting cause evidence precedes the incident start time.
 
-Nodes 4-5 are intentionally out of scope for this module.
+Node 4: evaluate_hypotheses
+    Calls Groq (`call_groq_json`) to evaluate hypotheses against retrieved
+    counter-evidence and Node 3 validation results, followed by strict
+    Python ID grounding to strip unverified/hallucinated evidence IDs.
+
+Node 5: rank_hypotheses
+    Deterministic Python weighted scoring (R, T, C, S, D breakdown) producing
+    `ranked_hypotheses` and the Top 3 shortlist `top_hypotheses`, and setting
+    final `status` to `"COMPLETED"` (or `"FAILED"` on critical errors).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -40,11 +48,24 @@ from app.services.groq_client import (
 )
 from app.services.rag_retriever import search_chunks
 
-from .prompts import TEST_QUESTIONS_SYSTEM_PROMPT, build_test_questions_prompt
+from .prompts import (
+    EVALUATION_SYSTEM_PROMPT,
+    TEST_QUESTIONS_SYSTEM_PROMPT,
+    build_evaluation_prompt,
+    build_test_questions_prompt,
+)
+from .scoring import (
+    SCORING_WEIGHTS,
+    TOP_HYPOTHESES_LIMIT,
+    ground_evaluation_ids,
+    parse_evaluations,
+    score_hypothesis,
+)
 from .state import ContradictionAgentState
 
 logger = logging.getLogger(__name__)
 
+STATUS_COMPLETED = "COMPLETED"
 STATUS_FAILED = "FAILED"
 
 COUNTER_EVIDENCE_TOP_K = 5
@@ -814,6 +835,144 @@ def validate_ids_and_timestamps(state: ContradictionAgentState) -> Dict[str, Any
 
     return {
         "validation_results": validation_results,
+        "errors": errors,
+        "api_limit_warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
+# NODE 4: EVALUATE HYPOTHESES (LLM 2 + ID GROUNDING)
+# ---------------------------------------------------------------------------
+
+
+def _fail(errors: List[str], warnings: List[Any], msg: Optional[str] = None) -> Dict[str, Any]:
+    if msg:
+        errors.append(msg)
+    return {"status": STATUS_FAILED, "errors": errors, "api_limit_warnings": warnings}
+
+
+def evaluate_hypotheses(state: ContradictionAgentState) -> Dict[str, Any]:
+    """Node 4: Evaluate hypotheses using Groq LLM 2 and remove ungrounded evidence IDs."""
+    errors, warnings = _copy_state_lists(state)
+    if state.get("status") == STATUS_FAILED:
+        return _fail(errors, warnings)
+
+    # Step 1: Check required inputs & dedicated Groq key
+    incident_id = str(state.get("incident_id") or "").strip()
+    hypotheses = state.get("hypotheses")
+    if not incident_id:
+        return _fail(errors, warnings, "evaluate_hypotheses: Missing or empty incident_id.")
+    if not isinstance(hypotheses, list) or not hypotheses:
+        return _fail(errors, warnings, "evaluate_hypotheses: Missing or empty hypotheses in state.")
+
+    expected_ids = [str(h.get("hypothesis_id") or "").strip() for h in hypotheses if isinstance(h, dict)]
+    if not all(expected_ids) or len(expected_ids) != len(hypotheses):
+        return _fail(errors, warnings, "evaluate_hypotheses: Hypotheses contain missing hypothesis_id values.")
+
+    api_key, model_override = _resolve_contradiction_groq_config()
+    if not api_key:
+        return _fail(
+            errors, warnings,
+            "evaluate_hypotheses: CONTRADICTION_GROQ_API_KEY is not configured (fallback to GROQ_API_KEY is disabled).",
+        )
+
+    # Step 2: Call Groq LLM 2 & validate output JSON
+    prompt = build_evaluation_prompt(
+        incident_id=incident_id,
+        hypotheses=hypotheses,
+        test_questions=state.get("test_questions") or [],
+        retrieved_chunks=state.get("retrieved_chunks") or {},
+        validation_results=state.get("validation_results") or {},
+        incident_window=state.get("incident_window"),
+    )
+    try:
+        raw_response = call_groq_json(
+            system_prompt=EVALUATION_SYSTEM_PROMPT,
+            user_prompt=prompt,
+            temperature=0.1,
+            model_override=model_override,
+            api_key_override=api_key,
+        )
+        parsed_evals = parse_evaluations(raw_response, expected_ids)
+    except Exception as exc:
+        err_str = str(exc)
+        if is_rate_limit_error(err_str):
+            warnings.append(format_rate_limit_notice("Contradiction Agent - evaluate_hypotheses", err_str))
+        return _fail(errors, warnings, f"evaluate_hypotheses: {err_str}")
+
+    # Step 3: Ground every cited evidence ID against real IDs from Nodes 2 & 3
+    evaluations = [ground_evaluation_ids(entry, state) for entry in parsed_evals]
+    return {"evaluations": evaluations, "errors": errors, "api_limit_warnings": warnings}
+
+
+# ---------------------------------------------------------------------------
+# NODE 5: RANK HYPOTHESES (PYTHON WEIGHTED SCORING -> TOP 3)
+# ---------------------------------------------------------------------------
+
+
+def rank_hypotheses(state: ContradictionAgentState) -> Dict[str, Any]:
+    """Node 5: Score hypotheses (R, T, C, S, D), sort best-first, pick Top 3."""
+    errors, warnings = _copy_state_lists(state)
+    if state.get("status") == STATUS_FAILED:
+        return _fail(errors, warnings)
+
+    # Step 1: Check required inputs
+    hypotheses, evaluations = state.get("hypotheses"), state.get("evaluations")
+    if not isinstance(hypotheses, list) or not hypotheses:
+        return _fail(errors, warnings, "rank_hypotheses: Missing or empty hypotheses in state.")
+    if not isinstance(evaluations, list) or not evaluations:
+        return _fail(errors, warnings, "rank_hypotheses: Missing or empty evaluations in state.")
+
+    eval_by_id = {
+        str(e.get("hypothesis_id") or "").strip(): e
+        for e in evaluations if isinstance(e, dict) and str(e.get("hypothesis_id") or "").strip()
+    }
+    val_map = state.get("validation_results") or {}
+    chunk_map = state.get("retrieved_chunks") or {}
+
+    # Step 2: Score each hypothesis using R, T, C, S, D weights
+    scored = []
+    for idx, hyp in enumerate(hypotheses):
+        if not isinstance(hyp, dict):
+            continue
+        hid = str(hyp.get("hypothesis_id") or "").strip()
+        if not hid:
+            continue
+        ev = eval_by_id.get(hid)
+        if ev is None:
+            return _fail(errors, warnings, f"rank_hypotheses: Missing evaluation entry for hypothesis '{hid}'.")
+
+        val = val_map.get(hid) or {} if isinstance(val_map, dict) else {}
+        chunks = chunk_map.get(hid) or [] if isinstance(chunk_map, dict) else []
+        score, bd = score_hypothesis(ev, val, chunks)
+
+        record = {
+            **ev,
+            "hypothesis": hyp.get("hypothesis"),
+            "reasoning": hyp.get("reasoning"),
+            "score": score,
+            "score_breakdown": bd,
+            "weights": dict(SCORING_WEIGHTS),
+            "validation_summary": ev.get("validation_summary") or {
+                "id_valid": val.get("id_valid"),
+                "timestamp_valid": val.get("timestamp_valid"),
+                "missing_ids": val.get("missing_ids") or [],
+                "timeline_issues": val.get("timeline_issues") or [],
+            },
+        }
+        scored.append(((score, bd["C"], bd["S"], bd["T"], bd["R"], bd["D"], -idx), record))
+
+    if not scored:
+        return _fail(errors, warnings, "rank_hypotheses: No valid hypotheses available to rank.")
+
+    # Step 3: Sort highest score first, assign rank, and keep Top 3
+    scored.sort(key=lambda item: item[0], reverse=True)
+    ranked = [{**item, "rank": rank_num} for rank_num, (_, item) in enumerate(scored, start=1)]
+
+    return {
+        "ranked_hypotheses": ranked,
+        "top_hypotheses": ranked[:TOP_HYPOTHESES_LIMIT],
+        "status": STATUS_COMPLETED,
         "errors": errors,
         "api_limit_warnings": warnings,
     }
