@@ -1,4 +1,4 @@
-"""Prompt builders for the Contradiction Agent (Node 1: generate_test_questions)."""
+"""Prompt builders for the Contradiction Agent (Node 1 & Node 4)."""
 
 import json
 from typing import Any, Dict, List, Optional
@@ -11,6 +11,16 @@ TEST_QUESTIONS_SYSTEM_PROMPT = (
     "retrieval queries, and the core claims that must hold true for each hypothesis. "
     "Return valid JSON only matching the requested schema. Never invent or modify "
     "hypothesis_id values."
+)
+
+EVALUATION_SYSTEM_PROMPT = (
+    "You are a rigorous Site Reliability Engineer (SRE) performing adversarial "
+    "hypothesis evaluation in a root cause investigation pipeline. Evaluate each "
+    "candidate hypothesis objectively against the retrieved evidence chunks and the "
+    "ID/timestamp validation results. Penalize hypotheses with contradicted claims, "
+    "invalid timestamps, or missing evidence. Return valid JSON only matching the "
+    "requested schema. Only cite evidence IDs present in the supplied inputs, and "
+    "never invent or modify hypothesis_id values."
 )
 
 
@@ -112,6 +122,139 @@ OUTPUT FORMAT (return valid JSON only, no markdown or extra text):
       "test_questions": ["Question 1", "Question 2"],
       "search_queries": ["Query 1", "Query 2"],
       "required_claims": ["Claim 1"]
+    }}
+  ]
+}}
+""".strip()
+
+
+def _compact_chunks_for_prompt(chunks: Any, max_chunks: int = 8) -> List[Dict[str, Any]]:
+    """Serialize retrieved RAG chunks compactly for Node 4 evaluation."""
+    if not isinstance(chunks, list):
+        return []
+    compact: List[Dict[str, Any]] = []
+    for chunk in chunks[:max_chunks]:
+        if not isinstance(chunk, dict):
+            continue
+        content = str(chunk.get("content") or "").strip()
+        if len(content) > 350:
+            content = content[:350] + "..."
+        compact.append(
+            {
+                "chunk_id": chunk.get("chunk_id"),
+                "evidence_type": chunk.get("evidence_type"),
+                "service": chunk.get("service"),
+                "time_range": chunk.get("time_range"),
+                "similarity_score": chunk.get("similarity_score"),
+                "source_evidence_ids": chunk.get("source_evidence_ids") or [],
+                "content": content,
+            }
+        )
+    return compact
+
+
+def build_evaluation_prompt(
+    incident_id: str,
+    hypotheses: List[Dict[str, Any]],
+    test_questions: List[Dict[str, Any]],
+    retrieved_chunks: Dict[str, List[Dict[str, Any]]],
+    validation_results: Dict[str, Dict[str, Any]],
+    incident_window: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Build the Node 4 prompt instructing Groq to evaluate hypotheses against evidence."""
+    expected_ids = [
+        str(h.get("hypothesis_id")).strip()
+        for h in hypotheses
+        if isinstance(h, dict) and str(h.get("hypothesis_id") or "").strip()
+    ]
+    plans_by_id = {
+        str(p.get("hypothesis_id") or "").strip(): p
+        for p in (test_questions or [])
+        if isinstance(p, dict) and str(p.get("hypothesis_id") or "").strip()
+    }
+
+    bundles: List[Dict[str, Any]] = []
+    for hyp in hypotheses:
+        hid = str(hyp.get("hypothesis_id") or "").strip()
+        plan = plans_by_id.get(hid, {})
+        val = (validation_results or {}).get(hid, {})
+        bundles.append(
+            {
+                "hypothesis_id": hid,
+                "hypothesis": hyp.get("hypothesis"),
+                "reasoning": hyp.get("reasoning"),
+                "supporting_evidence": _compact_evidence_refs(
+                    hyp.get("supporting_evidence")
+                ),
+                "contradicting_evidence": _compact_evidence_refs(
+                    hyp.get("contradicting_evidence")
+                ),
+                "test_questions": plan.get("test_questions") or [],
+                "required_claims": plan.get("required_claims") or [],
+                "validation_result": {
+                    "id_valid": val.get("id_valid"),
+                    "missing_ids": val.get("missing_ids") or [],
+                    "timestamp_valid": val.get("timestamp_valid"),
+                    "timeline_issues": val.get("timeline_issues") or [],
+                },
+                "retrieved_chunks": _compact_chunks_for_prompt(
+                    (retrieved_chunks or {}).get(hid, [])
+                ),
+            }
+        )
+
+    window_text = (
+        json.dumps(incident_window, separators=(",", ":"), default=str)
+        if incident_window
+        else "Not provided"
+    )
+
+    return f"""
+INCIDENT ID: {incident_id}
+INCIDENT WINDOW: {window_text}
+EXPECTED HYPOTHESIS IDs: {json.dumps(expected_ids)}
+
+EVALUATION INPUTS:
+{json.dumps(bundles, separators=(",", ":"), default=str)}
+
+TASK:
+Evaluate EVERY hypothesis listed above against its required claims, retrieved
+counter-evidence chunks, and ID/timestamp validation results.
+
+For each hypothesis, produce:
+1. `hypothesis_id`: exact ID from EXPECTED HYPOTHESIS IDs.
+2. `verdict`: strictly one of "SUPPORTED", "WEAKENED", "CONTRADICTED", or "INCONCLUSIVE".
+3. `claims_verified`: list of required claims or causal facts supported by evidence.
+4. `claims_contradicted`: list of required claims disproved or undermined by evidence.
+5. `contradictions_found`: list of specific contradictions or timeline/ID conflicts observed.
+6. `supporting_evidence_ids`: list of original evidence IDs (from `source_evidence_ids` or
+   supplied `supporting_evidence`) that support the hypothesis.
+7. `contradicting_evidence_ids`: list of original evidence IDs (from `source_evidence_ids` or
+   supplied `contradicting_evidence`) that contradict or weaken the hypothesis.
+8. `strength_score`: float between 0.0 and 1.0 indicating explanatory & evidential support.
+9. `contradiction_score`: float between 0.0 and 1.0 (0.0 = no contradictions, 1.0 = strongly contradicted).
+10. `summary`: concise 1-3 sentence evaluation rationale.
+
+STRICT REQUIREMENTS:
+- Include EVERY hypothesis_id from EXPECTED HYPOTHESIS IDs exactly once.
+- Do NOT invent, drop, rename, or duplicate any hypothesis_id.
+- Only cite evidence IDs that actually appear in the supplied inputs (`source_evidence_ids` or evidence refs). Never invent evidence IDs.
+- Keep `strength_score` and `contradiction_score` strictly between 0.0 and 1.0.
+
+OUTPUT FORMAT (return valid JSON only, no markdown or extra text):
+{{
+  "evaluations": [
+    {{
+      "hypothesis_id": "H1",
+      "verdict": "SUPPORTED",
+      "claims_verified": ["Claim 1"],
+      "claims_contradicted": [],
+      "contradictions_found": [],
+      "supporting_evidence_ids": ["ev-1"],
+      "contradicting_evidence_ids": [],
+      "strength_score": 0.85,
+      "contradiction_score": 0.1,
+      "summary": "Evidence confirms the hypothesis with valid timestamps."
     }}
   ]
 }}

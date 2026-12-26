@@ -1,8 +1,4 @@
-"""Partial Contradiction Agent LangGraph subgraph (Nodes 1, 2, and 3).
-
-Nodes 4-5 are owned separately and will be attached downstream of
-`validate_ids_and_timestamps`.
-"""
+"""5-step Contradiction & Hypothesis Ranking LangGraph subgraph (Nodes 1-5)."""
 
 from typing import Any, Dict, Optional
 
@@ -11,7 +7,9 @@ from langgraph.graph import END, StateGraph
 from .nodes import (
     QUERY_FAILURE_PREFIX,
     STATUS_FAILED,
+    evaluate_hypotheses,
     generate_test_questions,
+    rank_hypotheses,
     retrieve_counter_evidence,
     validate_ids_and_timestamps,
 )
@@ -30,6 +28,18 @@ def _route_after_retrieve_evidence(state: ContradictionAgentState) -> str:
     return "validate_ids_and_timestamps"
 
 
+def _route_after_validation(state: ContradictionAgentState) -> str:
+    if state.get("status") == STATUS_FAILED or not state.get("validation_results"):
+        return END
+    return "evaluate_hypotheses"
+
+
+def _route_after_evaluation(state: ContradictionAgentState) -> str:
+    if state.get("status") == STATUS_FAILED or not state.get("evaluations"):
+        return END
+    return "rank_hypotheses"
+
+
 def _classify_retrieval_outcome(state: ContradictionAgentState) -> str:
     """Distinguish 'success', 'partial', and 'failed' without changing state schema.
 
@@ -45,12 +55,14 @@ def _classify_retrieval_outcome(state: ContradictionAgentState) -> str:
 
 
 def build_contradiction_agent_subgraph():
-    """Build and compile the Contradiction Agent subgraph for Nodes 1, 2, and 3."""
+    """Build and compile the full 5-node Contradiction Agent subgraph."""
     graph = StateGraph(ContradictionAgentState)
 
     graph.add_node("generate_test_questions", generate_test_questions)
     graph.add_node("retrieve_counter_evidence", retrieve_counter_evidence)
     graph.add_node("validate_ids_and_timestamps", validate_ids_and_timestamps)
+    graph.add_node("evaluate_hypotheses", evaluate_hypotheses)
+    graph.add_node("rank_hypotheses", rank_hypotheses)
 
     graph.set_entry_point("generate_test_questions")
     graph.add_conditional_edges(
@@ -69,20 +81,36 @@ def build_contradiction_agent_subgraph():
             END: END,
         },
     )
-    graph.add_edge("validate_ids_and_timestamps", END)
+    graph.add_conditional_edges(
+        "validate_ids_and_timestamps",
+        _route_after_validation,
+        {
+            "evaluate_hypotheses": "evaluate_hypotheses",
+            END: END,
+        },
+    )
+    graph.add_conditional_edges(
+        "evaluate_hypotheses",
+        _route_after_evaluation,
+        {
+            "rank_hypotheses": "rank_hypotheses",
+            END: END,
+        },
+    )
+    graph.add_edge("rank_hypotheses", END)
 
     return graph.compile()
 
 
 def run_contradiction_agent_nodes(
     incident_id: str,
-    incident_window: Optional[Dict[str, Any]] = None,
+    incident_window: Optional[Dict[str, Optional[str]]] = None,
 ) -> Dict[str, Any]:
-    """Execute Nodes 1, 2, and 3 of the Contradiction Agent for a single incident."""
+    """Execute all 5 nodes of the Contradiction & Hypothesis Ranking Agent."""
     subgraph = build_contradiction_agent_subgraph()
     initial_state: ContradictionAgentState = {
         "incident_id": incident_id,
-        "incident_window": incident_window,
+        "incident_window": incident_window or {},
         "errors": [],
         "api_limit_warnings": [],
     }
